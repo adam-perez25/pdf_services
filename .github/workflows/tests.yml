@@ -41,3 +41,32 @@ jobs:
 
       - name: Build the image
         run: docker compose build
+
+  # A push to main that passes both jobs publishes the image to GitHub Container Registry, where
+  # the home server pulls it (personal-life-system/deploy/stack/deploy.sh).
+  # Tags: "latest" and "sha-<short commit>" (pin one there to roll back).
+  publish-image:
+    needs: [tests, docker-build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write  # push to ghcr.io with the workflow's own short-lived token
+    env:
+      IMAGE: ghcr.io/adam-perez25/pdf-service
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Log in to GitHub Container Registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t "$IMAGE:latest" -t "$IMAGE:sha-$SHORT_SHA" .
+
+      - name: Push
+        run: docker push --all-tags "$IMAGE"

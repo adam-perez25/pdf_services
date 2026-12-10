@@ -200,6 +200,16 @@ docker build -t pdf-toolkit .
 docker run --rm --name pdf-toolkit-web -p 8000:8000 --memory=3g pdf-toolkit
 ```
 
+### Imagen publicada (servidor)
+
+Cada push a `main` que pasa las pruebas publica la imagen en GitHub Container
+Registry como `ghcr.io/adam-perez25/pdf-service`, con las etiquetas `latest`
+y `sha-<commit corto>` (job `publish-image` de
+`.github/workflows/tests.yml`). El servidor de casa no la construye: la
+descarga con el `deploy.sh` del stack que vive en el repositorio
+`personal-life-system` (`deploy/stack/`, ver su `DOCKER.md`). Para volver a
+una versión anterior, se fija su etiqueta `sha-...` allí.
+
 ## Ejecución local con Python
 
 1. Crea y activa un entorno virtual:
