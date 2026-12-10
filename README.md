@@ -210,6 +210,11 @@ descarga con el `deploy.sh` del stack que vive en el repositorio
 `personal-life-system` (`deploy/stack/`, ver su `DOCKER.md`). Para volver a
 una versión anterior, se fija su etiqueta `sha-...` allí.
 
+Después, el job `deploy` entra en la tailnet de Tailscale y pide al servidor
+que actualice solo `pdf-service` (por SSH, con una clave que no puede hacer
+nada más). Se omite mientras la variable `DEPLOY_HOST` del repositorio no
+exista; la configuración está en `DOCKER.md` («Automatic deploys»).
+
 ## Ejecución local con Python
 
 1. Crea y activa un entorno virtual:
