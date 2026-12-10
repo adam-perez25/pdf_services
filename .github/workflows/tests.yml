@@ -70,3 +70,38 @@ jobs:
 
       - name: Push
         run: docker push --all-tags "$IMAGE"
+
+  # Then the home server pulls it: the runner joins the tailnet as a temporary tag:ci device (OIDC,
+  # no Tailscale secret stored here) and asks the server, over SSH, to deploy this one service.
+  # The key can do nothing else (deploy-hook.sh). Skipped until the DEPLOY_HOST variable is set.
+  # Setup: personal-life-system/DOCKER.md, "Automatic deploys".
+  deploy:
+    needs: publish-image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_HOST != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write  # lets the Tailscale action prove to Tailscale that it is this repository
+    concurrency:
+      group: home-server-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Join the tailnet
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ vars.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:ci
+          ping: ${{ vars.DEPLOY_HOST }}
+
+      - name: Deploy on the home server
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ vars.DEPLOY_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes "deploy@$HOST" pdf-service
