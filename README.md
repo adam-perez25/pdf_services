@@ -400,7 +400,7 @@ variables de entorno):
 | `PAGE_LIST_FACTOR` / `PAGE_LIST_MIN_LIMIT` | 10 / 100 | Las listas de páginas que pueden repetir páginas (rangos de **Extraer texto** y de **Dividir** en ZIP, lista de **Organizar páginas**) suman como máximo 10 veces las páginas del PDF, y nunca menos de 100; si se supera responde `400`. |
 | `SPLIT_MAX_RANGES` | 500 | Rangos máximos de `/api/split-zip` en modo `ranges`. |
 | `THUMBNAIL_MAX_PIXELS` / `THUMBNAIL_MAX_SIDE` | 8 000 000 / 16 000 px | Tope de las miniaturas de **Organizar páginas** y **Firmar PDF**: una página enorme (por ejemplo 500 × 200 000 pt) se dibuja más pequeña. |
-| `PDF_HEADER_SEARCH_BYTES` | 1024 | **Comprimir PDF** y **OCR** buscan la cabecera `%PDF-` en estos primeros bytes; lo que haya delante se elimina antes de pasar el archivo a Ghostscript u OCRmyPDF, y sin cabecera responde `400`. |
+| `PDF_HEADER_SEARCH_BYTES` | 1024 | **Comprimir PDF**, **OCR** y **PDF/A y reparar** buscan la cabecera `%PDF-` en estos primeros bytes; lo que haya delante se elimina antes de pasar el archivo a Ghostscript u OCRmyPDF, y sin cabecera responde `400`. |
 | `MAX_PASSWORD_BYTES` | 127 | Longitud máxima de la contraseña en **Proteger PDF**. |
 | `STAMP_NUMBER_SIZE_RANGE` | 6-72 pt | Tamaños de letra de los números de página. |
 | `STAMP_WATERMARK_SIZE_RANGE` | 8-200 pt | Tamaños de letra de la marca de agua (se reduce si el texto no cabe). |
@@ -535,7 +535,7 @@ añadirlos, junto con límites de frecuencia.
   actualizar vínculos y con un proxy inexistente para HTTP(S). Una imagen
   enlazada a `http://...` no se descarga y una enlazada a `file:///...` no se
   incrusta en el PDF.
-- Entrada de Ghostscript: **Comprimir PDF** y **OCR** quitan lo que
+- Entrada de Ghostscript: **Comprimir PDF**, **OCR** y **PDF/A y reparar** quitan lo que
   haya antes de la cabecera `%PDF-` (un programa PostScript delante de un PDF
   válido se ejecutaría) y rechazan archivos sin cabecera. Ghostscript se
   ejecuta con `-dSAFER`.
