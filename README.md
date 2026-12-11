@@ -44,8 +44,8 @@ firmar, Extraer texto e imágenes, Flujo de trabajo):
    resultante. Al pulsar una página se abre una vista
    ampliada en alta resolución.
 6. **Comprimir PDF:** reduce el tamaño bajando la resolución de las imágenes
-   con Ghostscript, ideal para documentos escaneados. Tres niveles: máxima
-   (72 ppp), recomendada (150 ppp) y alta calidad (300 ppp). Si el resultado
+   con Ghostscript; sirve sobre todo para documentos escaneados. Tiene tres
+   niveles: máxima (72 ppp), recomendada (150 ppp) y alta calidad (300 ppp). Si el resultado
    no es más pequeño, se descarga el original.
 7. **Excel a PDF:** convierte archivos `.xls` y `.xlsx`; todas las hojas del
    libro pasan al PDF.
@@ -100,14 +100,14 @@ firmar, Extraer texto e imágenes, Flujo de trabajo):
     azul) o sube una imagen PNG (admite fondo transparente) o JPEG, y colócala
     sobre la vista previa de las páginas que quieras: se arrastra, se cambia
     de tamaño sin deformarla y también se mueve con las flechas del teclado.
-    Es una firma **visual** (una imagen sobre la página), no una firma digital
-    certificada: no acredita la identidad de quien firma ni protege el
-    documento frente a cambios. Funciona aunque las páginas estén giradas.
+    La firma es solo visual (una imagen sobre la página). No es una firma
+    digital certificada, así que no acredita la identidad de quien firma ni
+    protege el documento frente a cambios. Funciona aunque las páginas estén
+    giradas.
 16. **Flujo de trabajo:** encadena varias herramientas de una sola vez
     (reparar, OCR, numerar páginas, marca de agua, comprimir, metadatos,
-    PDF/A y proteger) y
-    descarga solo el resultado final. Algunos pasos tienen un sitio fijo y
-    solo se pueden reordenar los demás:
+    PDF/A y proteger) y descarga solo el resultado final. Algunos pasos
+    tienen un sitio fijo y solo se pueden reordenar los demás:
     - si se eligen varios PDF, el primer paso es siempre unirlos;
     - «Reparar PDF» va antes que todos los demás (un archivo dañado hay que
       arreglarlo antes de que otra herramienta lo lea);
@@ -115,8 +115,8 @@ firmar, Extraer texto e imágenes, Flujo de trabajo):
       numeración o la marca de agua no tapa el escaneo ni se reconoce);
     - los metadatos van después de los pasos normales (comprimir y el OCR
       escriben su propio productor, fechas y XMP, que así también se borran);
-    - «Convertir a PDF/A» va después de los metadatos: cualquier cambio
-      posterior lo deja de ser;
+    - «Convertir a PDF/A» va después de los metadatos, porque cualquier
+      cambio posterior haría que el archivo dejara de ser PDF/A;
     - «Proteger con contraseña» va siempre al final (un PDF/A no puede llevar
       contraseña).
 
@@ -124,6 +124,17 @@ firmar, Extraer texto e imágenes, Flujo de trabajo):
     cada paso aplica sus propias validaciones y límites; si un paso falla, se
     muestra su error y se puede descargar el resultado del último paso
     correcto.
+
+17. **PDF/A y reparar:** convierte un PDF a PDF/A-1, 2 (recomendado) o 3 para
+    trámites oficiales y archivo a largo plazo, o vuelve a guardar un PDF
+    dañado (truncado, con la tabla de referencias rota...) para que se abra.
+    Los dos usan Ghostscript. PDF/A convierte los colores a RGB, incrusta el
+    perfil sRGB como intención de salida y descarta lo que el estándar
+    prohíbe (JavaScript, transparencias en PDF/A-1...). El resultado se
+    identifica como PDF/A en sus metadatos, pero el servidor no lo valida
+    con un verificador externo (como veraPDF): si un trámite lo exige,
+    compruébalo con uno. No acepta PDF con contraseña. Reparar responde `400`
+    si del archivo no se puede salvar ninguna página.
 
 La interfaz tiene modo oscuro automático: sigue la preferencia de tema claro
 u oscuro del sistema operativo.
@@ -138,11 +149,11 @@ Para ejecutarlo directamente con Python:
 
 - Python 3.12 (la versión de la imagen de Docker).
 - LibreOffice (Writer, Calc e Impress), con `soffice` en el `PATH`, para
-  **Word**, **Excel** y **PowerPoint a PDF**.
+  Word, Excel y PowerPoint a PDF.
 - Ghostscript (`gs`, o `gswin64c` / `gswin32c` en Windows) en el `PATH` para
-  **Comprimir PDF**; OCRmyPDF también lo usa.
+  Comprimir PDF; OCRmyPDF también lo usa.
 - Tesseract con los idiomas español e inglés (`tesseract` en el `PATH`) para
-  el **OCR**; el paquete `ocrmypdf` ya está en `requirements.txt`.
+  el OCR; el paquete `ocrmypdf` ya está en `requirements.txt`.
 
 Si falta alguno de estos programas, solo dejan de funcionar las herramientas
 que lo necesitan (responden `503`); las demás siguen disponibles.
@@ -173,22 +184,21 @@ el código, vuelve a ejecutar `docker compose up --build -d` para reconstruir
 la imagen. El servicio se reinicia solo si se cae o al reiniciar Docker
 (`restart: unless-stopped`).
 
-- **Puerto:** si el `8000` está ocupado, cambia el mapeo en
-  `docker-compose.yml`; por ejemplo, `"8080:8000"` sirve la aplicación en
-  `http://localhost:8080`.
-- **Imagen:** se basa en `python:3.12-slim` e instala LibreOffice (Writer,
-  Calc e Impress), las fuentes Liberation, Ghostscript y Tesseract (español e
-  inglés). Ocupa unos 1,3 GB, de los que Tesseract y OCRmyPDF suponen unos
-  170 MB. El servicio se ejecuta con un usuario sin privilegios (`app`, UID
-  `10001`), no como `root`.
-- **Healthcheck:** la imagen consulta `/health` cada 30 segundos;
-  `docker compose ps` muestra `unhealthy` si el servicio deja de responder o
-  no puede guardar archivos temporales.
-- **Memoria, límites y endurecimiento:** `docker-compose.yml` limita el
-  contenedor a 3 GB (`mem_limit: 3g`), define los límites en `environment:`
-  (ver [Configuración](#configuración)) y aplica las opciones de
-  [Seguridad y privacidad](#seguridad-y-privacidad) (`init`, `cap_drop`,
-  `no-new-privileges`, `pids_limit`).
+Si el puerto `8000` está ocupado, cambia el mapeo en `docker-compose.yml`;
+por ejemplo, `"8080:8000"` sirve la aplicación en `http://localhost:8080`.
+
+La imagen se basa en `python:3.12-slim` e instala LibreOffice (Writer, Calc e
+Impress), las fuentes Liberation, Ghostscript y Tesseract (español e inglés).
+Ocupa unos 1,3 GB, de los que Tesseract y OCRmyPDF suponen unos 170 MB. El
+servicio se ejecuta con un usuario sin privilegios (`app`, UID `10001`), no
+como `root`. La imagen consulta `/health` cada 30 segundos, y
+`docker compose ps` muestra `unhealthy` si el servicio deja de responder o no
+puede guardar archivos temporales.
+
+`docker-compose.yml` limita el contenedor a 3 GB (`mem_limit: 3g`), define los
+límites en `environment:` (ver [Configuración](#configuración)) y aplica las
+opciones de [Seguridad y privacidad](#seguridad-y-privacidad) (`init`,
+`cap_drop`, `no-new-privileges`, `pids_limit`).
 
 Sin Compose también funciona; los límites se pasan con `-e` y la memoria con
 `--memory` (las opciones de endurecimiento de Compose tienen equivalentes en
@@ -329,10 +339,10 @@ tabla está en `HEAVY_JOB_ESTIMATES`) y la reserva de un presupuesto común,
   `HEAVY_JOB_MAX_WAITING` peticiones esperando, la respuesta es `503`
   («El servidor está ocupado con otros documentos grandes...») con la
   cabecera `Retry-After: 60`.
-- Un trabajo largo se puede cancelar: el botón **Cancelar** de la barra de
-  progreso detiene LibreOffice, Ghostscript o el OCR y libera su reserva, y
-  lo mismo ocurre si el navegador cierra la conexión (cerrar la pestaña).
-  Vale también para un trabajo que sigue esperando turno. Responde `499`.
+- Un trabajo largo se puede cancelar, también mientras espera turno. El botón
+  «Cancelar» de la barra de progreso detiene LibreOffice, Ghostscript o el OCR
+  y libera su reserva, y lo mismo ocurre si el navegador cierra la conexión
+  (por ejemplo, al cerrar la pestaña). La respuesta es `499`.
 - `GET /health` muestra en `heavy_jobs` cuántos trabajos se están ejecutando
   (`running`), la memoria reservada (`reserved_mb`) y cuántos esperan
   (`waiting`).
@@ -351,22 +361,22 @@ uso personal.
 ### PDF a imágenes: límites
 
 Convertir muchas páginas a 300 ppp puede ocupar decenas de GB y tardar horas,
-así que **PDF a imágenes** comprueba antes de empezar:
+así que **PDF a imágenes** hace estas comprobaciones antes de empezar:
 
-- **Selección de páginas:** el campo `pages` (`1-3, 5`; vacío = todas, como
+- Selección de páginas: el campo `pages` (`1-3, 5`; vacío = todas, como
   máximo 1000 caracteres) limita la conversión a esas páginas; una página
   repetida se convierte una vez.
-- **Píxeles (`400`):** la suma de píxeles de las páginas elegidas a la
+- Píxeles (`400`): la suma de píxeles de las páginas elegidas a la
   resolución elegida no puede superar `PDF_TO_IMAGES_MAX_MEGAPIXELS`. Una
   página A4 son unos 2,2 millones de píxeles a 150 ppp y 8,7 a 300 ppp: con
   el valor por defecto se admiten 1000 páginas A4 a 300 ppp, pero no 2000.
   Además, cada página se renderiza como máximo a 40 millones de píxeles
   (`MAX_IMAGE_PIXELS`); las páginas muy grandes salen a menor resolución.
-- **Disco (`507`):** el tamaño estimado (unos 0,5 bytes por píxel en PNG y
+- Disco (`507`): el tamaño estimado (unos 0,5 bytes por píxel en PNG y
   0,2 en JPG) más `PDF_TO_IMAGES_MIN_FREE_MB` debe caber en el disco
   temporal. Si el disco se llena igualmente durante la conversión, se cancela
   con `507`.
-- **Tiempo (`504`):** base + páginas × `PDF_TO_IMAGES_SECONDS_PER_PAGE`, con
+- Tiempo (`504`): base + páginas × `PDF_TO_IMAGES_SECONDS_PER_PAGE`, con
   tope `PDF_TO_IMAGES_MAX_TIMEOUT_SECONDS`; se comprueba entre página y
   página.
 
@@ -407,17 +417,6 @@ variables de entorno):
 | `HEAVY_JOB_SMALL_FILES_MB` | 50 MB | Las subidas que suman menos nunca esperan turno (salvo por los píxeles de una imagen). |
 | `HEAVY_JOB_MIN_MB` | 100 MB | Los trabajos con una estimación menor no reservan memoria ni esperan. |
 | `HEAVY_JOB_RETRY_AFTER_SECONDS` | 60 s | Valor de `Retry-After` cuando el servidor está ocupado. |
-
-17. **PDF/A y reparar:** convierte un PDF a PDF/A-1, 2 (recomendado) o 3 para
-    trámites oficiales y archivo a largo plazo, o vuelve a guardar un PDF
-    dañado (truncado, con la tabla de referencias rota...) para que se abra.
-    Los dos usan Ghostscript. PDF/A convierte los colores a RGB, incrusta el
-    perfil sRGB como intención de salida y descarta lo que el estándar
-    prohíbe (JavaScript, transparencias en PDF/A-1...). El resultado se
-    identifica como PDF/A en sus metadatos, pero el servidor **no lo valida**
-    con un verificador externo (como veraPDF): si un trámite lo exige,
-    compruébalo con uno. No acepta PDF con contraseña. Reparar responde `400`
-    si del archivo no se puede salvar ninguna página.
 
 ## Interfaz web
 
@@ -487,7 +486,7 @@ PDF editado o firmado, al cerrar la página, tras `DOCUMENT_TTL_SECONDS` sin
 uso (30 minutos por defecto) y al iniciar el servidor. Si se sigue editando
 después de descargar, la página vuelve a subir el archivo automáticamente.
 
-**Nombres de descarga.** Conservan tildes, eñes y letras de cualquier
+Los nombres de descarga conservan tildes, eñes y letras de cualquier
 alfabeto; las comillas, los caracteres de control y los que Windows no admite
 (`<>:"/\|?*`) se sustituyen por `_`. Si el nombre no es ASCII,
 `Content-Disposition` lleva un nombre ASCII de reserva
@@ -517,46 +516,46 @@ El servicio está pensado para uso personal en un equipo o red de confianza:
 no tiene autenticación ni HTTPS. Antes de exponerlo a Internet habría que
 añadirlos, junto con límites de frecuencia.
 
-- **Nada se guarda:** no hay base de datos. Los archivos se procesan en una
+- Almacenamiento: no hay base de datos. Los archivos se procesan en una
   carpeta temporal y se borran al enviar la descarga; lo que quede (por
   ejemplo, una descarga interrumpida) lo borra la limpieza periódica tras
   `DOCUMENT_TTL_SECONDS`, y la carpeta se vacía al arrancar.
-- **Contraseñas:** las de **Proteger PDF** solo se usan durante la petición;
+- Contraseñas: las de **Proteger PDF** solo se usan durante la petición;
   no se guardan, no se registran ni aparecen en los mensajes de error.
-- **Peticiones de otros sitios (`403`):** las peticiones `POST` y `DELETE` a
+- Peticiones de otros sitios (`403`): las peticiones `POST` y `DELETE` a
   `/api/` que el navegador marca como enviadas desde otro sitio
   (`Sec-Fetch-Site: cross-site` o `same-site`, lo que incluye otra aplicación
   en otro puerto de `localhost`), o cuyo `Origin` no coincide con el `Host`,
-  se rechazan. Así una página web cualquiera no puede subir archivos al
-  servicio ni borrar documentos. Las propias páginas del servicio y las
+  se rechazan, de modo que una página web cualquiera no puede subir archivos
+  al servicio ni borrar documentos. Las propias páginas del servicio y las
   peticiones sin esas cabeceras (curl, scripts) funcionan igual. Detrás de un
   proxy inverso, el proxy debe conservar la cabecera `Host` original.
-- **LibreOffice sin enlaces externos:** cada conversión usa un perfil nuevo
+- Enlaces externos en LibreOffice: cada conversión usa un perfil nuevo
   con `BlockUntrustedRefererLinks`, sin contenido activo (OLE, DDE), sin
   actualizar vínculos y con un proxy inexistente para HTTP(S). Una imagen
   enlazada a `http://...` no se descarga y una enlazada a `file:///...` no se
   incrusta en el PDF.
-- **Ghostscript solo recibe PDF:** **Comprimir PDF** y **OCR** quitan lo que
+- Entrada de Ghostscript: **Comprimir PDF** y **OCR** quitan lo que
   haya antes de la cabecera `%PDF-` (un programa PostScript delante de un PDF
   válido se ejecutaría) y rechazan archivos sin cabecera. Ghostscript se
   ejecuta con `-dSAFER`.
-- **Archivos no fiables:** las subidas tienen tamaño máximo y se rechazan
+- Archivos no fiables: las subidas tienen tamaño máximo y se rechazan
   antes de guardarse si lo superan; Pillow solo abre los formatos de imagen
   admitidos (no EPS) y con un tope de píxeles; las listas de páginas, las
   miniaturas y los nombres de descarga tienen límites (ver
   [Valores fijos](#valores-fijos)).
-- **Contenedor:** se ejecuta con el usuario `app` (UID `10001`), con el
+- Contenedor: se ejecuta con el usuario `app` (UID `10001`), con el
   código de solo lectura y memoria limitada a 3 GB. `docker-compose.yml`
   añade `init: true` (recoge los procesos zombi de LibreOffice, Ghostscript o
   Tesseract), `cap_drop: [ALL]`, `no-new-privileges:true` y
   `pids_limit: 512`.
-- **Cabeceras de seguridad:** todas las respuestas llevan
+- Cabeceras de seguridad: todas las respuestas llevan
   `Content-Security-Policy` (solo recursos del propio servidor, sin scripts
   en línea), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` y
   `Referrer-Policy: no-referrer`. Los archivos de `/static` se sirven con
   `Cache-Control: no-cache` para que el navegador recoja la versión nueva tras
   reconstruir la imagen.
-- **Sin recursos externos:** la fuente Manrope se sirve desde
+- Recursos externos: la fuente Manrope se sirve desde
   `static/fonts/` (SIL Open Font License), así que el navegador no hace
   peticiones a terceros.
 
