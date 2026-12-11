@@ -55,9 +55,9 @@ Design direction: cool paper background and one deep "stamp blue" accent, a mute
 
 Bigger, later:
 
-- **Fill and flatten PDF forms:** list the AcroForm fields with their types, fill them, optionally lock them. L.
-- **Redaction:** only if it really removes the text underneath (e.g. render the page and re-OCR); a black box over live text is worse than no tool. L.
-- **Optional shared access key for the home lab:** a single key set by env var, if the network is ever shared with people who should not use it. No accounts, nothing stored. M.
+- Fill and flatten PDF forms: list the AcroForm fields with their types, fill them, optionally lock them. L.
+- Redaction: only if it really removes the text underneath (e.g. render the page and re-OCR); a black box over live text is worse than no tool. L.
+- Optional shared access key for the home lab: a single key set by env var, if the network is ever shared with people who should not use it. No accounts, nothing stored. M.
 
 ## Ideas for later
 
@@ -66,6 +66,6 @@ Bigger, later:
 
 ## Not planned
 
-- **PDF to Word:** LibreOffice's PDF import gives poor `.docx` output.
-- **Accounts or permanent storage:** the app deliberately keeps nothing.
-- **Bind the port to localhost only:** the service is meant to be reachable from the home network (`8000:8000` stays as it is).
+- PDF to Word: LibreOffice's PDF import gives poor `.docx` output.
+- Accounts or permanent storage: the app deliberately keeps nothing.
+- Bind the port to localhost only: the service is meant to be reachable from the home network (`8000:8000` stays as it is).
