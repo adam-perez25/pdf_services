@@ -4,7 +4,7 @@ Web PDF toolkit (FastAPI + Uvicorn) run with Docker Compose. 17 tools: merge, sp
 
 - Code: the `app/` package. `app/main.py` builds the app (middlewares, routers); shared helpers in `app/*.py`; one router per tool in `app/routers/`. Templates in `templates/`, frontend assets in `static/`.
 - Tests: `python -m pytest` (config in `pytest.ini`, tests in `tests/`, one file per tool). Dev deps in `requirements-dev.txt`.
-- Docker: `docker compose up --build -d`, service `unir-pdf` on http://localhost:8000, health at `/health`. The container runs as non-root uid 10001 with `mem_limit: 3g`, `init`, `cap_drop: ALL`, `no-new-privileges` and `pids_limit: 512`; tests are not part of the image.
+- Docker: `docker compose up --build -d`, service `pdf-service` on http://localhost:8000, health at `/health`. The container runs as non-root uid 10001 with `mem_limit: 3g`, `init`, `cap_drop: ALL`, `no-new-privileges` and `pids_limit: 512`; tests are not part of the image.
 - Office conversions need LibreOffice; Compress PDF needs Ghostscript; OCR needs the `ocrmypdf` package plus Tesseract (spa, eng). Tests that need them are skipped if missing.
 
 ## Commands available in this project
@@ -18,7 +18,7 @@ Remind the user of these when they fit what they are asking for:
 ## Project map
 
 ### Overview
-Spanish-language web PDF toolkit: `FastAPI(title="Unir PDF")` in `app/main.py` (`docs_url`/`redoc_url`/`openapi_url` disabled), served by uvicorn in Docker (`unir-pdf`, port 8000). No DB, no auth, only temp files; optional env vars only for limits/timeouts (see Config). Python deps (`requirements.txt`, pinned): fastapi, starlette, uvicorn, pypdf, cryptography (AES-256), Pillow, pypdfium2, python-multipart, ocrmypdf. The Dockerfile apt-installs LibreOffice (writer/calc/impress), Ghostscript and Tesseract (spa, eng, osd). `requirements-dev.txt` adds httpx, pytest, openpyxl, python-pptx.
+Spanish-language web PDF toolkit: `FastAPI(title="Unir PDF")` in `app/main.py` (`docs_url`/`redoc_url`/`openapi_url` disabled), served by uvicorn in Docker (`pdf-service`, port 8000). No DB, no auth, only temp files; optional env vars only for limits/timeouts (see Config). Python deps (`requirements.txt`, pinned): fastapi, starlette, uvicorn, pypdf, cryptography (AES-256), Pillow, pypdfium2, python-multipart, ocrmypdf. The Dockerfile apt-installs LibreOffice (writer/calc/impress), Ghostscript and Tesseract (spa, eng, osd). `requirements-dev.txt` adds httpx, pytest, openpyxl, python-pptx.
 
 ### Layout
 - `app/` (package; `app/__init__.py` is empty). Shared modules never import routers, and routers do not import each other:

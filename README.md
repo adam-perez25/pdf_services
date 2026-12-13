@@ -600,7 +600,7 @@ static/               # JavaScript (uno por herramienta, más common.js y tools.
 templates/            # Página de inicio y una página HTML por herramienta
 tests/                # Pruebas con pytest (conftest.py y una por herramienta)
 Dockerfile            # Imagen (python:3.12-slim + LibreOffice, Ghostscript, Tesseract)
-docker-compose.yml    # Servicio unir-pdf: puerto, memoria, endurecimiento y variables
+docker-compose.yml    # Servicio pdf-service: puerto, memoria, endurecimiento y variables
 .dockerignore         # Archivos excluidos de la imagen
 pytest.ini            # Configuración de pytest
 requirements.txt      # Dependencias de Python
