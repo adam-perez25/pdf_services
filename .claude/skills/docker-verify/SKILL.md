@@ -10,7 +10,7 @@ disable-model-invocation: true
 Branch to verify: $ARGUMENTS (if empty, `main`).
 
 Facts about this project:
-- Compose service: `unir-pdf`, port `8000:8000`. Health endpoint: `GET http://localhost:8000/health` (JSON with `status`, `storage`, and whether LibreOffice / Ghostscript are available).
+- Compose service: `pdf-service`, port `8000:8000`. Health endpoint: `GET http://localhost:8000/health` (JSON with `status`, `storage`, and whether LibreOffice / Ghostscript are available).
 - The image does **not** contain the tests or dev dependencies (`requirements-dev.txt`, `tests/`, `pytest.ini`).
 - Local tests: `python -m pytest`. On Windows, the Office -> PDF tests can make LibreOffice show a "waiting for printer" dialog if the default network printer is off. It is harmless; the test still passes.
 
@@ -28,7 +28,7 @@ Facts about this project:
    docker compose run --rm --no-deps --user root \
      -v "<repo>/tests:/app/tests" -v "<repo>/pytest.ini:/app/pytest.ini" \
      -v "<repo>/requirements-dev.txt:/app/requirements-dev.txt" \
-     unir-pdf sh -c "pip install -q -r requirements-dev.txt && python -m pytest -q"
+     pdf-service sh -c "pip install -q -r requirements-dev.txt && python -m pytest -q"
    ```
    Use absolute Windows paths for the mounts.
 6. **Health:** wait for `docker compose ps` to show `healthy` (up to ~60s), then fetch `/health` and show the JSON.
