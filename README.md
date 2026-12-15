@@ -19,6 +19,20 @@ servidor y no requiere un frontend independiente. Los archivos se procesan
 durante la petición y se devuelven como descargas: la aplicación no guarda
 documentos de forma permanente.
 
+![Página de inicio de PDF Toolkit con las herramientas agrupadas por tarea](docs/home.png)
+
+## Inicio rápido
+
+Con Docker instalado:
+
+```bash
+git clone https://github.com/adam-perez25/pdf_services.git
+cd pdf_services
+docker compose up --build -d
+```
+
+Abre http://localhost:8000. Los requisitos y la ejecución sin Docker están más abajo.
+
 ## Funcionalidades
 
 En el orden en que se añadieron. La página de inicio las muestra agrupadas por
