@@ -2,7 +2,8 @@ from io import BytesIO
 
 from fastapi.testclient import TestClient
 from PIL import Image
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject
 import pytest
 
 import app.config as config
@@ -46,3 +47,29 @@ def page_layout(content: bytes) -> list[tuple[int, int]]:
 @pytest.fixture
 def sample_pdf() -> bytes:
     return make_pdf(4)
+
+
+def shared_contents_pdf(page_count: int, as_array: bool = False) -> bytes:
+    """A PDF whose pages all point to the same content stream ("Base"), either
+    directly or through one shared /Contents array object."""
+    writer = PdfWriter()
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    })
+    resources = writer._add_object(DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)}),
+    }))
+    stream = DecodedStreamObject()
+    stream.set_data(b"BT /F1 12 Tf 40 400 Td (Base) Tj ET")
+    reference = writer._add_object(stream)
+    if as_array:
+        reference = writer._add_object(ArrayObject([reference]))
+    for _ in range(page_count):
+        page = writer.add_blank_page(595, 842)
+        page[NameObject("/Resources")] = resources
+        page[NameObject("/Contents")] = reference
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()

@@ -13,7 +13,7 @@ from app.documents import document_gone, get_document_path, protect_from_sweeper
 from app.errors import processing_error
 from app.heavy_jobs import decoded_image_mb, job_estimate_mb
 from app.image_helpers import image_pixels
-from app.pdf_helpers import open_pdf_reader, pdf_number, visible_page_box
+from app.pdf_helpers import open_pdf_reader, pdf_number, unshare_contents, visible_page_box
 from app.uploads import check_upload_sizes, clean_output_name, file_download, upload_size, write_pdf_to_file
 
 
@@ -244,6 +244,7 @@ def sign_to_file(source, boxes: list[dict], image: Image.Image) -> Path:
     writer = PdfWriter(clone_from=reader)
     try:
         xobject = signature_xobject(writer, image)
+        unshare_contents(writer, [writer.pages[number - 1] for number in by_page])
         for number, page_boxes in by_page.items():
             page = writer.pages[number - 1]
             page.merge_page(signature_overlay(page, xobject, page_boxes))

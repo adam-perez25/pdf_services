@@ -9,7 +9,7 @@ import pytest
 import app.external_tools as external_tools
 import app.pdf_helpers as pdf_helpers
 import app.routers.sign as sign_router
-from conftest import make_pdf, make_png
+from conftest import make_pdf, make_png, shared_contents_pdf
 
 
 def blank_pdf(rotations: list[int], width: float = 600, height: float = 800, cropbox=None) -> bytes:
@@ -324,3 +324,16 @@ def test_blank_signature_is_rejected(client, documents_dir, signature):
     assert response.status_code == 400
     assert response.json()["detail"] == "La imagen de la firma está vacía."
     assert len(list(documents_dir.iterdir())) == 1
+
+
+@pytest.mark.parametrize("as_array", [False, True])
+def test_signature_stays_off_pages_sharing_the_content_stream(client, as_array):
+    document_id = upload(client, shared_contents_pdf(2, as_array))
+
+    response = sign(client, document_id, [{"page": 1, "x": 0.1, "y": 0.7, "width": 0.3, "height": 0.1}])
+
+    assert response.status_code == 200
+    first, second = PdfReader(BytesIO(response.content)).pages
+    assert b"/Signature" in first.get_contents().get_data()
+    assert b"/Signature" not in second.get_contents().get_data()
+    assert [page.extract_text().strip() for page in (first, second)] == ["Base", "Base"]
