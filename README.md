@@ -347,10 +347,11 @@ tabla está en `HEAVY_JOB_ESTIMATES`) y la reserva de un presupuesto común,
 
 - Si no cabe, la petición espera su turno por orden de llegada. Un trabajo
   mayor que todo el presupuesto se ejecuta cuando no hay ningún otro.
-- Los archivos pequeños nunca esperan por memoria (sí pueden esperar turno para
-  LibreOffice, Ghostscript o el OCR, que tienen un número fijo de plazas): si la
-  subida suma menos de 50 MB (`HEAVY_JOB_SMALL_FILES_MB`) o la estimación es
-  menor de 100 MB (`HEAVY_JOB_MIN_MB`). La excepción son las imágenes de
+- Los archivos pequeños nunca esperan por memoria, sea cual sea la herramienta:
+  basta con que la subida sume menos de 50 MB (`HEAVY_JOB_SMALL_FILES_MB`) o la
+  estimación sea menor de 100 MB (`HEAVY_JOB_MIN_MB`). Sí pueden esperar turno
+  para LibreOffice, Ghostscript o el OCR, que tienen un número fijo de plazas.
+  La excepción son las imágenes de
   **Imágenes a PDF** y **Firmar PDF**: su estimación cuenta los píxeles
   (8 bytes por píxel al decodificarlas), así que una imagen pequeña en disco
   pero enorme en píxeles espera como un trabajo grande.
