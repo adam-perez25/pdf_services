@@ -165,9 +165,19 @@ def pdf_number(value: float) -> str:
 def visible_page_box(page: PageObject) -> tuple[list[str], float, float]:
     """Return the cm matrix that maps upright, as-displayed coordinates to the
     page's own coordinates, and the displayed width and height."""
-    box = page.cropbox
-    x0, y0 = float(box.left), float(box.bottom)
-    width, height = float(box.width), float(box.height)
+    def corners(box) -> tuple[float, float, float, float]:
+        # A box may name any two opposite corners.
+        left, right = sorted((float(box.left), float(box.right)))
+        bottom, top = sorted((float(box.bottom), float(box.top)))
+        return left, bottom, right, top
+
+    # Viewers show the part of the CropBox that lies on the page (MediaBox).
+    media, crop = corners(page.mediabox), corners(page.cropbox)
+    x0, y0 = max(media[0], crop[0]), max(media[1], crop[1])
+    x1, y1 = min(media[2], crop[2]), min(media[3], crop[3])
+    if x1 <= x0 or y1 <= y0:
+        x0, y0, x1, y1 = media
+    width, height = x1 - x0, y1 - y0
     rotation = page.rotation % 360
     if rotation == 90:
         matrix, shown = (0, 1, -1, 0, x0 + width, y0), (height, width)
