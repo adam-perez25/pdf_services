@@ -4,7 +4,6 @@ The document store itself is in documents.py.
 """
 from io import BytesIO
 import math
-import shutil
 import uuid
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -19,6 +18,7 @@ from app.documents import (
     open_pdfium_document,
     protect_from_sweeper,
     remove_expired_documents,
+    store_document,
 )
 from app.errors import processing_error
 from app.form_helpers import keep_form_fields
@@ -102,8 +102,7 @@ def upload_document(file: UploadFile = File(...)):
     document_id = uuid.uuid4().hex
     path = config.DOCUMENTS_DIR / f"{document_id}.pdf"
     try:
-        with path.open("wb") as destination:
-            shutil.copyfileobj(file.file, destination)
+        store_document(file, upload_size(file), path)
         with PDFIUM_LOCK:
             document = open_pdfium_checked(path)
             page_count = len(document)

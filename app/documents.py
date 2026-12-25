@@ -6,10 +6,11 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
+import shutil
 import threading
 import time
 
-from fastapi import HTTPException
+from fastapi import HTTPException, UploadFile
 import pypdfium2
 
 from app import config
@@ -42,6 +43,38 @@ def protect_from_sweeper(*paths: Path):
                 os.utime(path)
             except FileNotFoundError:
                 pass
+
+
+STORAGE_FULL_MESSAGE = (
+    "El servidor no tiene espacio para guardar más documentos ahora mismo. "
+    "Inténtalo de nuevo en unos minutos."
+)
+# Uploads are checked and written one at a time, so two of them cannot both
+# take the last free space.
+STORE_LOCK = threading.Lock()
+
+
+def folder_size(folder: Path) -> int:
+    total = 0
+    for path in folder.iterdir():
+        try:
+            total += path.stat().st_size
+        except FileNotFoundError:
+            pass  # removed while we were counting
+    return total
+
+
+def store_document(file: UploadFile, size: int, path: Path) -> None:
+    """Copy an upload of `size` bytes to `path`, or answer 507 if the documents
+    folder would pass DOCUMENTS_MAX_MB or the disk drop below its free floor."""
+    with STORE_LOCK:
+        if (
+            folder_size(config.DOCUMENTS_DIR) + size > config.DOCUMENTS_MAX_MB * 1024 * 1024
+            or shutil.disk_usage(config.DOCUMENTS_DIR).free - size < config.DOCUMENTS_MIN_FREE_MB * 1024 * 1024
+        ):
+            raise HTTPException(status_code=507, detail=STORAGE_FULL_MESSAGE)
+        with path.open("wb") as destination:
+            shutil.copyfileobj(file.file, destination)
 
 
 # The page organizer uploads a PDF once and then refers to it by id, so
