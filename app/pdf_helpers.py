@@ -205,6 +205,11 @@ def unshare_contents(writer: PdfWriter, pages: list[PageObject]) -> None:
 
     users = Counter(idnum for page in writer.pages for idnum in references(page))
     for page in [page for page in pages if any(users[idnum] > 1 for idnum in references(page))]:
+        contents = page.get_contents()
+        if contents is None:
+            # A shared null object: merge_page would still write into it.
+            del page["/Contents"]
+            continue
         copy = DecodedStreamObject()
-        copy.set_data(page.get_contents().get_data())
+        copy.set_data(contents.get_data())
         page[NameObject("/Contents")] = writer._add_object(copy)

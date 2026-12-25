@@ -4,6 +4,7 @@ from io import BytesIO
 
 import pypdfium2
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import NameObject, NullObject
 import pytest
 
 import app.routers.stamp as stamp_router
@@ -269,3 +270,17 @@ def test_pages_sharing_a_content_stream_get_only_their_own_number(client, as_arr
     assert [text.split() for text in page_texts(response.content)] == [
         ["Base", "1"], ["Base", "2"], ["Base", "3"],
     ]
+
+
+def test_pages_sharing_a_null_contents_object_get_only_their_own_number(client):
+    writer = PdfWriter()
+    reference = writer._add_object(NullObject())
+    for _ in range(3):
+        writer.add_blank_page(595, 842)[NameObject("/Contents")] = reference
+    output = BytesIO()
+    writer.write(output)
+
+    response = stamp(client, output.getvalue(), mode="numbers")
+
+    assert response.status_code == 200
+    assert [text.strip() for text in page_texts(response.content)] == ["1", "2", "3"]
