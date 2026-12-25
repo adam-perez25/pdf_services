@@ -77,6 +77,8 @@ async function loadFile(file) {
         renderPages();
         setStatus("", false);
     } catch (error) {
+        // The user may have picked another file while this one was uploading.
+        if (selectedFile !== file) return;
         selectedFile = null;
         pagesFileName.textContent = "o arrástralo aquí";
         setStatus(error.message, true);
