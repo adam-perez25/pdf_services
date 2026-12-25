@@ -4,6 +4,7 @@ import json
 from PIL import Image
 import pypdfium2
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import RectangleObject
 import pytest
 
 import app.external_tools as external_tools
@@ -324,3 +325,16 @@ def test_blank_signature_is_rejected(client, documents_dir, signature):
     assert response.status_code == 400
     assert response.json()["detail"] == "La imagen de la firma está vacía."
     assert len(list(documents_dir.iterdir())) == 1
+
+
+def test_signature_shows_on_a_page_that_does_not_start_at_the_origin(client):
+    writer = PdfWriter()
+    writer.add_blank_page(600, 800).mediabox = RectangleObject([300, 300, 900, 1100])
+    output = BytesIO()
+    writer.write(output)
+    document_id = upload(client, output.getvalue())
+
+    response = sign(client, document_id, [{"page": 1, "x": 0.6, "y": 0.1, "width": 0.3, "height": 0.1}])
+
+    assert response.status_code == 200
+    assert ink_box(render(response.content)) == pytest.approx((0.6, 0.1, 0.9, 0.2), abs=0.02)

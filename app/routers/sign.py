@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pypdf import PageObject, PdfWriter
-from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject, RectangleObject
 
 from app import heavy_jobs
 from app.documents import document_gone, get_document_path, protect_from_sweeper
@@ -183,6 +183,9 @@ def signature_overlay(page: PageObject, xobject, boxes: list[dict]) -> PageObjec
     overlay = PageObject.create_blank_page(
         width=float(page.mediabox.width), height=float(page.mediabox.height)
     )
+    # merge_page clips to the overlay's box, so it has to sit where the page's
+    # does, which is not always at (0, 0).
+    overlay.mediabox = RectangleObject(page.mediabox)
     overlay[NameObject("/Resources")] = DictionaryObject({
         NameObject("/XObject"): DictionaryObject({NameObject("/Signature"): xobject}),
     })
