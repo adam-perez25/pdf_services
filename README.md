@@ -314,7 +314,7 @@ qué variable falla.
 | `DOCUMENT_SWEEP_SECONDS` | 300 s (5 min) | 10-86400 | Frecuencia de esa limpieza. |
 | `SPLIT_ZIP_MAX_MB` | 4000 MB | 1-1000000 | Tamaño total máximo de las partes de **Dividir PDF**; si se supera responde `400`. |
 | `SPLIT_ZIP_MIN_FREE_MB` | 512 MB | 0-1000000 | Disco temporal que queda siempre libre al dividir; si no, responde `507`. |
-| `DOCUMENTS_MAX_MB` | 4000 MB | 1-1000000 | Tamaño total de la carpeta temporal de documentos; una subida de **Organizar páginas** o **Firmar PDF** que lo supere responde `507`. |
+| `DOCUMENTS_MAX_MB` | 4000 MB | 1-1000000 | Tamaño total de los documentos subidos que se guardan a la vez (sin contar los archivos temporales de otros trabajos); una subida de **Organizar páginas** o **Firmar PDF** que lo supere responde `507`. |
 | `DOCUMENTS_MIN_FREE_MB` | 512 MB | 0-1000000 | Disco que esas subidas deben dejar libre; si no, responden `507`. |
 | `TIFF_MAX_FRAMES` | 1000 | 1-1000000 | Páginas que pueden sumar los TIFF de una petición de **Imágenes a PDF**; si se supera responde `400`. |
 | `TIFF_MAX_MEGAPIXELS` | 5000 Mpx | 1-1000000 | Píxeles que pueden sumar esas páginas; si se supera responde `400`. |
