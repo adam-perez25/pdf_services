@@ -8,7 +8,13 @@ from pypdf import PdfReader, PdfWriter
 from app import heavy_jobs
 from app.errors import processing_error
 from app.heavy_jobs import decoded_image_mb, job_estimate_mb
-from app.image_helpers import ALLOWED_IMAGE_FORMATS, IMAGE_MAX_PIXELS, IMAGE_TOO_BIG_MESSAGE, image_pixels
+from app.image_helpers import (
+    ALLOWED_IMAGE_FORMATS,
+    IMAGE_MAX_PIXELS,
+    IMAGE_TOO_BIG_MESSAGE,
+    eight_bit_gray,
+    image_pixels,
+)
 from app.uploads import check_upload_sizes, clean_output_name, file_download, upload_size, write_pdf_to_file
 
 
@@ -40,6 +46,11 @@ def image_page(frame: Image.Image) -> Image.Image:
     orientation = frame.getexif().get(0x0112, 1)
     upright = (ImageOps.exif_transpose(frame) or frame) if orientation not in (None, 1) else frame
     try:
+        gray = eight_bit_gray(upright)
+        if gray is not upright:
+            if upright is not frame:
+                upright.close()
+            upright = gray
         if upright.mode == "P" and "transparency" in upright.info:
             upright = upright.convert("RGBA")
         if upright.mode in ("RGBA", "LA", "PA", "La", "RGBa") or "transparency" in upright.info:

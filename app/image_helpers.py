@@ -5,7 +5,7 @@ own decompression-bomb limit.
 import warnings
 
 from fastapi import HTTPException, UploadFile
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageMath, UnidentifiedImageError
 
 
 # Pillow also opens formats such as EPS, which it renders by running
@@ -20,6 +20,30 @@ IMAGE_MAX_PIXELS = 100_000_000
 Image.MAX_IMAGE_PIXELS = IMAGE_MAX_PIXELS
 warnings.simplefilter("error", Image.DecompressionBombWarning)
 IMAGE_TOO_BIG_MESSAGE = "La imagen {name} es demasiado grande (máximo {megapixels} millones de píxeles)."
+
+
+def eight_bit_gray(image: Image.Image) -> Image.Image:
+    """16 and 32 bit grayscale images (modes I;16* and I) scaled to 8 bits.
+
+    A plain convert() clips every value over 255 to white instead. Other modes
+    come back as they are.
+    """
+    if image.mode != "I" and not image.mode.startswith("I;16"):
+        return image
+    values = image.convert("I")
+    highest = values.getextrema()[1]
+    # Mode I can hold 8, 16 or 32 bit data; go by the values it really uses.
+    shift = 24 if highest > 0xFFFF else 8 if highest > 0xFF else 0
+    gray = values.point(lambda value: value * (1 / (1 << shift))).convert("L")
+    transparency = image.info.get("transparency")
+    if isinstance(transparency, int):
+        # One exact 16 bit value is transparent, so the mask comes from the
+        # original values: after scaling, 256 of them look the same.
+        alpha = ImageMath.lambda_eval(
+            lambda args: args["convert"]((args["values"] != transparency) * 255, "L"), values=values
+        )
+        gray.putalpha(alpha)
+    return gray
 
 
 def image_pixels(file: UploadFile, formats: list[str], invalid: HTTPException) -> int:

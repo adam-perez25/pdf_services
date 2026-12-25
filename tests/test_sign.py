@@ -324,3 +324,16 @@ def test_blank_signature_is_rejected(client, documents_dir, signature):
     assert response.status_code == 400
     assert response.json()["detail"] == "La imagen de la firma está vacía."
     assert len(list(documents_dir.iterdir())) == 1
+
+
+def test_16_bit_gray_signature_is_not_clipped_to_white(client):
+    output = BytesIO()
+    Image.new("I;16", (100, 50), 20000).save(output, format="PNG")
+    document_id = upload(client, blank_pdf([0]))
+
+    response = sign(client, document_id, [{"page": 1, "x": 0.25, "y": 0.25, "width": 0.5, "height": 0.25}],
+                    output.getvalue())
+
+    assert response.status_code == 200
+    page = render(response.content)
+    assert page.getpixel((page.width // 2, int(page.height * 0.375))) == pytest.approx(20000 // 256, abs=3)
