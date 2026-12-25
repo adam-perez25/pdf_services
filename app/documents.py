@@ -54,9 +54,14 @@ STORAGE_FULL_MESSAGE = (
 STORE_LOCK = threading.Lock()
 
 
-def folder_size(folder: Path) -> int:
+def stored_uploads_size(folder: Path) -> int:
+    """Bytes of the stored uploads. Job files (a big split ZIP...) live in the
+    same folder but go away on their own, so they do not use up the quota; the
+    free disk floor still covers them."""
     total = 0
     for path in folder.iterdir():
+        if path.suffix != ".pdf" or not DOCUMENT_ID_PATTERN.fullmatch(path.stem):
+            continue
         try:
             total += path.stat().st_size
         except FileNotFoundError:
@@ -65,11 +70,11 @@ def folder_size(folder: Path) -> int:
 
 
 def store_document(file: UploadFile, size: int, path: Path) -> None:
-    """Copy an upload of `size` bytes to `path`, or answer 507 if the documents
-    folder would pass DOCUMENTS_MAX_MB or the disk drop below its free floor."""
+    """Copy an upload of `size` bytes to `path`, or answer 507 if the stored
+    uploads would pass DOCUMENTS_MAX_MB or the disk drop below its free floor."""
     with STORE_LOCK:
         if (
-            folder_size(config.DOCUMENTS_DIR) + size > config.DOCUMENTS_MAX_MB * 1024 * 1024
+            stored_uploads_size(config.DOCUMENTS_DIR) + size > config.DOCUMENTS_MAX_MB * 1024 * 1024
             or shutil.disk_usage(config.DOCUMENTS_DIR).free - size < config.DOCUMENTS_MIN_FREE_MB * 1024 * 1024
         ):
             raise HTTPException(status_code=507, detail=STORAGE_FULL_MESSAGE)

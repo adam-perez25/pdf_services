@@ -34,3 +34,12 @@ def test_uploads_keep_some_disk_free(client, documents_dir, sample_pdf, monkeypa
 
     assert response.status_code == 507
     assert list(documents_dir.iterdir()) == []
+
+
+def test_job_files_do_not_count_towards_the_quota(client, documents_dir, sample_pdf, monkeypatch):
+    monkeypatch.setattr(config, "DOCUMENTS_MAX_MB", 1)
+    job = "1" * 32
+    for name in (f"{job}.zip", f"{job}.in.pdf", f"{job}.out.pdf", f"{job}.txt", "notes.pdf"):
+        (documents_dir / name).write_bytes(b"x" * (1024 * 1024))
+
+    assert upload(client, sample_pdf).status_code == 200

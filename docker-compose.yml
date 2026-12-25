@@ -40,7 +40,7 @@ services:
       HEAVY_JOB_BUDGET_MB: "2000"
       HEAVY_JOB_WAIT_SECONDS: "300"
       HEAVY_JOB_MAX_WAITING: "10"
-      # Total size of the temporary documents folder, and disk kept free, before
+      # Total size of the stored uploads, and disk kept free, before
       # new uploads to the page organizer and Sign get a 507.
       DOCUMENTS_MAX_MB: "4000"
       DOCUMENTS_MIN_FREE_MB: "512"

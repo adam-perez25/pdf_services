@@ -36,8 +36,8 @@ DOCUMENTS_DIR = Path(tempfile.gettempdir()) / "pdf-toolkit-documents"
 DOCUMENTS_DIR.mkdir(exist_ok=True)
 DOCUMENT_TTL_SECONDS = env_int("DOCUMENT_TTL_SECONDS", 30 * 60, 60, 7 * 24 * 3600)
 DOCUMENT_SWEEP_SECONDS = env_int("DOCUMENT_SWEEP_SECONDS", 5 * 60, 10, 24 * 3600)
-# Everything in DOCUMENTS_DIR together (stored uploads and job files) before new
-# organizer / signature uploads are refused, and the disk they must leave free.
+# The stored organizer / signature uploads together before new ones are refused,
+# and the disk they must leave free.
 DOCUMENTS_MAX_MB = env_int("DOCUMENTS_MAX_MB", 4000, 1, 1_000_000)
 DOCUMENTS_MIN_FREE_MB = env_int("DOCUMENTS_MIN_FREE_MB", 512, 0, 1_000_000)
 # Upload limits: per file, and for all the files of one request (merge, images).
