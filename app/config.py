@@ -36,6 +36,9 @@ DOCUMENTS_DIR = Path(tempfile.gettempdir()) / "pdf-toolkit-documents"
 DOCUMENTS_DIR.mkdir(exist_ok=True)
 DOCUMENT_TTL_SECONDS = env_int("DOCUMENT_TTL_SECONDS", 30 * 60, 60, 7 * 24 * 3600)
 DOCUMENT_SWEEP_SECONDS = env_int("DOCUMENT_SWEEP_SECONDS", 5 * 60, 10, 24 * 3600)
+# Images to PDF: pages and pixels of all the TIFF files of one request together.
+TIFF_MAX_FRAMES = env_int("TIFF_MAX_FRAMES", 1000, 1, 1_000_000)
+TIFF_MAX_MEGAPIXELS = env_int("TIFF_MAX_MEGAPIXELS", 5000, 1, 1_000_000)
 # Upload limits: per file, and for all the files of one request (merge, images).
 # They stop accidents and abuse, not big documents: a 1000-page scan is
 # usually a few hundred MB.

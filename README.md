@@ -312,6 +312,8 @@ qué variable falla.
 | `PDF_TO_IMAGES_MAX_TIMEOUT_SECONDS` | 7200 s | 10-604800 | Tope del tiempo de **PDF a imágenes** (nunca menor que el tiempo base). |
 | `DOCUMENT_TTL_SECONDS` | 1800 s (30 min) | 60-604800 | Tiempo sin uso tras el que se borran los documentos de **Organizar páginas** y **Firmar PDF** y los archivos temporales que hayan quedado. |
 | `DOCUMENT_SWEEP_SECONDS` | 300 s (5 min) | 10-86400 | Frecuencia de esa limpieza. |
+| `TIFF_MAX_FRAMES` | 1000 | 1-1000000 | Páginas que pueden sumar los TIFF de una petición de **Imágenes a PDF**; si se supera responde `400`. |
+| `TIFF_MAX_MEGAPIXELS` | 5000 Mpx | 1-1000000 | Píxeles que pueden sumar esas páginas; si se supera responde `400`. |
 | `HEAVY_JOB_BUDGET_MB` | 2000 MB | 100-1000000 | Memoria estimada que pueden ocupar a la vez los trabajos grandes (ver [Memoria](#memoria-y-trabajos-grandes)). |
 | `HEAVY_JOB_WAIT_SECONDS` | 300 s | 1-86400 | Tiempo máximo que un trabajo grande espera su turno; después responde `503` con `Retry-After`. |
 | `HEAVY_JOB_MAX_WAITING` | 10 | 1-1000 | Trabajos grandes que pueden esperar turno a la vez; con tantos esperando, el siguiente recibe `503` al momento. |

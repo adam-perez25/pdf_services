@@ -5,7 +5,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
 from pypdf import PdfReader, PdfWriter
 
-from app import heavy_jobs
+from app import config, heavy_jobs
 from app.errors import processing_error
 from app.heavy_jobs import decoded_image_mb, job_estimate_mb
 from app.image_helpers import ALLOWED_IMAGE_FORMATS, IMAGE_MAX_PIXELS, IMAGE_TOO_BIG_MESSAGE, image_pixels
@@ -56,6 +56,41 @@ def image_page(frame: Image.Image) -> Image.Image:
             upright.close()
 
 
+def check_tiff_totals(images: list[UploadFile]) -> None:
+    """Reject TIFF files with too many pages or pixels between them.
+
+    Only the headers are read, one frame at a time, stopping at the limit, so
+    nothing is decoded however many frames a file claims to have.
+    """
+    frames = pixels = 0
+    for image_file in images:
+        image_file.file.seek(0)
+        with Image.open(image_file.file, formats=ALLOWED_IMAGE_FORMATS) as image:
+            index = 0
+            while image.format == "TIFF":
+                frames += 1
+                pixels += image.width * image.height
+                if frames > config.TIFF_MAX_FRAMES:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Los archivos TIFF pueden sumar como máximo {config.TIFF_MAX_FRAMES} páginas.",
+                    )
+                if pixels > config.TIFF_MAX_MEGAPIXELS * 1_000_000:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            "Los archivos TIFF pueden sumar como máximo "
+                            f"{config.TIFF_MAX_MEGAPIXELS} millones de píxeles."
+                        ),
+                    )
+                index += 1
+                try:
+                    image.seek(index)
+                except EOFError:
+                    break
+        image_file.file.seek(0)
+
+
 @router.post("/api/images-to-pdf")
 def images_to_pdf(
     images: list[UploadFile] = File(...),
@@ -80,6 +115,11 @@ def images_to_pdf(
             image_pixels(image_file, ALLOWED_IMAGE_FORMATS, invalid_image(image_file))
             for image_file in images
         )
+        try:
+            check_tiff_totals(images)
+        except (UnidentifiedImageError, OSError, SyntaxError, ValueError,
+                Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
+            raise HTTPException(status_code=400, detail="Una de las imágenes TIFF no es válida.") from error
         estimate = job_estimate_mb(
             "images-to-pdf", *map(upload_size, images), minimum_mb=decoded_image_mb(largest)
         )
