@@ -176,3 +176,15 @@ def test_typed_names_survive_partial_input_and_stay_with_their_range():
     assert shown[-2] == ["portada", "split-5-5"]
     assert shown[-1] == ["split-7-7", "portada", "split-5-5"]
 
+
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        (["a", "a", "a-2"], ["a.pdf", "a-2.pdf", "a-2-2.pdf"]),
+        (["a-2", "a", "a"], ["a-2.pdf", "a.pdf", "a-3.pdf"]),
+    ],
+)
+def test_numbered_copies_do_not_collide_with_given_names(client, sample_pdf, names, expected):
+    response = split(client, sample_pdf, mode="ranges", ranges="1, 2, 3", names=json.dumps(names))
+
+    assert list(zip_contents(response)) == expected

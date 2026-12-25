@@ -124,16 +124,20 @@ def file_download(path: Path, filename: str, media_type: str = "application/pdf"
 def unique_pdf_names(names: list[str], defaults: list[str] | None = None) -> list[str]:
     # Two parts with the same name would overwrite each other inside the ZIP.
     # An empty (or dots-only) name falls back to its entry in defaults.
-    seen: dict[str, int] = {}
+    used: set[str] = set()
     unique = []
     for index, name in enumerate(names):
         default = defaults[index] if defaults else "merged"
         stem = clean_base_name(name, default)
         if stem.lower().endswith(".pdf"):
             stem = stem[:-4].strip(" .") or default
-        count = seen.get(stem.lower(), 0) + 1
-        seen[stem.lower()] = count
-        unique.append(f"{stem}.pdf" if count == 1 else f"{stem}-{count}.pdf")
+        # A numbered copy can itself match a name already given ("a-2").
+        candidate, count = f"{stem}.pdf", 1
+        while candidate.lower() in used:
+            count += 1
+            candidate = f"{stem}-{count}.pdf"
+        used.add(candidate.lower())
+        unique.append(candidate)
     return unique
 
 
