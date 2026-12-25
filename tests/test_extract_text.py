@@ -5,6 +5,8 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 import pytest
 
 import app.errors as errors
+import app.pdf_helpers as pdf_helpers
+import app.routers.extract_text as extract_router
 from conftest import make_pdf
 
 
@@ -170,3 +172,29 @@ def test_page_route_and_home_card(client):
     assert "<title>Extraer texto | PDF Toolkit</title>" in page.text
     assert "/static/extract-text.js" in page.text
     assert 'href="/extract-text"' in home.text
+
+
+def test_the_pdfium_lock_is_released_between_pages(client, monkeypatch):
+    # Thumbnails and other tools need the lock while a long document is read.
+    events = []
+
+    class RecordingLock:
+        def __enter__(self):
+            pdf_helpers.PDFIUM_LOCK.acquire()
+            events.append("lock")
+
+        def __exit__(self, *error):
+            events.append("unlock")
+            pdf_helpers.PDFIUM_LOCK.release()
+
+    page_text = extract_router.pdfium_page_text
+    monkeypatch.setattr(extract_router, "PDFIUM_LOCK", RecordingLock())
+    monkeypatch.setattr(
+        extract_router, "pdfium_page_text", lambda *args: events.append("page") or page_text(*args)
+    )
+
+    response = extract(client, text_pdf(THREE_PAGES))
+
+    assert response.status_code == 200
+    # Open, one per page, close.
+    assert events == ["lock", "unlock"] + ["lock", "page", "unlock"] * 3 + ["lock", "unlock"]
