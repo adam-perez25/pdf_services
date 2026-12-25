@@ -21,6 +21,39 @@ FORM_KEYS = ("/DA", "/DR", "/Q", "/NeedAppearances")
 MAX_FIELD_DEPTH = 32
 
 
+def drop_signature_values(pages: list[PageObject]) -> None:
+    """Call with the source pages before adding them to the writer.
+
+    A signature does not survive the pages being rewritten, and its value can
+    point at other pages or at the whole document (/Reference /Data), which
+    would be copied along. It is removed from the reader's objects, so there is
+    nothing to copy.
+    """
+    try:
+        for page in pages:
+            annotations = page.get("/Annots")
+            for annotation in annotations.get_object() if annotations is not None else []:
+                widget = annotation.get_object()
+                if not isinstance(widget, DictionaryObject) or widget.get("/Subtype") != "/Widget":
+                    continue
+                chain = _field_chain(widget)
+                if next((field["/FT"] for field in chain if "/FT" in field), None) != "/Sig":
+                    continue
+                for field in chain:
+                    field.pop("/V", None)
+                    field.pop("/DV", None)
+    except Exception as error:
+        logger.warning("Could not remove the signature values: %s", error)
+
+
+def _field_chain(widget: DictionaryObject) -> list[DictionaryObject]:
+    """The widget followed by its parents."""
+    chain = [widget]
+    while "/Parent" in chain[-1] and len(chain) < MAX_FIELD_DEPTH:
+        chain.append(chain[-1]["/Parent"].get_object())
+    return chain
+
+
 def keep_form_fields(writer: PdfWriter, sources: list[PageObject]) -> None:
     """Like _rebuild_form, but a damaged form only loses its fields: the pages
     are still worth returning."""
@@ -84,9 +117,7 @@ def _rebuild_form(writer: PdfWriter, sources: list[PageObject]) -> None:
 
 def _add_to_tree(roots: dict, original: DictionaryObject, widget) -> None:
     """File a widget under its field, following the source widget's parents."""
-    chain = [original]
-    while "/Parent" in chain[-1] and len(chain) < MAX_FIELD_DEPTH:
-        chain.append(chain[-1]["/Parent"].get_object())
+    chain = _field_chain(original)
     # A widget without name or type is only the appearance of its parent.
     if "/T" not in original and "/FT" not in original:
         chain = chain[1:]
@@ -97,28 +128,49 @@ def _add_to_tree(roots: dict, original: DictionaryObject, widget) -> None:
         name = str(source.get("/T", ""))
         node = nodes.setdefault(name, {"source": source, "widgets": [], "children": {}})
         nodes = node["children"]
-    node["widgets"].append(widget)
+    node["widgets"].append((widget, _kid_index(node["source"], original)))
+
+
+def _kid_index(field: DictionaryObject, widget: DictionaryObject) -> int:
+    """Position of a widget among its field's /Kids; 0 if it is the field."""
+    reference = widget.indirect_reference
+    kids = field.get("/Kids")
+    for index, kid in enumerate(kids.get_object() if kids is not None and reference is not None else []):
+        if getattr(kid, "idnum", None) == reference.idnum:
+            return index
+    return 0
 
 
 def _build_field(writer: PdfWriter, node: dict, parent, inherited_type):
     source = node["source"]
     field_type = source.get("/FT", inherited_type)
-    attributes = {key: source.raw_get(key).clone(writer) for key in FIELD_KEYS if key in source}
+    # Signature values are never cloned (see drop_signature_values).
+    skipped = ("/V", "/DV") if field_type == "/Sig" else ()
+    attributes = {
+        key: source.raw_get(key).clone(writer) for key in FIELD_KEYS if key in source and key not in skipped
+    }
 
     # One widget and no sub-fields: field and widget are the same dictionary.
     merged = len(node["widgets"]) == 1 and not node["children"]
     if merged:
-        reference = node["widgets"][0]
+        reference = node["widgets"][0][0]
         field = reference.get_object()
     else:
         field = DictionaryObject()
         reference = writer._add_object(field)
     for key, value in attributes.items():
         field.setdefault(NameObject(key), value)
-    # A signature does not survive the pages being rewritten; keeping its value
-    # would make viewers report it as invalid.
-    if field_type == "/Sig":
-        field.pop("/V", None)
+    # A button's /Opt holds one export value per widget, in the order of /Kids,
+    # so it has to follow the widgets that are left.
+    if field_type == "/Btn" and "/Opt" in attributes:
+        options = attributes["/Opt"].get_object()
+        indexes = [index for _, index in node["widgets"]]
+        if indexes and not node["children"] and max(indexes) < len(options):
+            field[NameObject("/Opt")] = ArrayObject(options[index] for index in indexes)
+        else:
+            field.pop("/Opt", None)
+    for key in skipped:
+        field.pop(key, None)
     if parent is None:
         field.pop("/Parent", None)
     else:
@@ -126,7 +178,7 @@ def _build_field(writer: PdfWriter, node: dict, parent, inherited_type):
 
     if not merged:
         kids = ArrayObject()
-        for widget_reference in node["widgets"]:
+        for widget_reference, _ in node["widgets"]:
             widget = widget_reference.get_object()
             for key in FIELD_ONLY_KEYS:
                 widget.pop(key, None)

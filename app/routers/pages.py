@@ -21,7 +21,7 @@ from app.documents import (
     remove_expired_documents,
 )
 from app.errors import processing_error
-from app.form_helpers import keep_form_fields
+from app.form_helpers import drop_signature_values, keep_form_fields
 from app.heavy_jobs import job_estimate_mb
 from app.pdf_helpers import (
     PDFIUM_LOCK,
@@ -82,7 +82,9 @@ def build_edited_writer(reader: PdfReader, pages: str) -> PdfWriter:
                 status_code=400,
                 detail="La rotación debe ser múltiplo de 90 grados.",
             )
-        page = writer.add_page(reader.pages[page_number - 1])
+        source = reader.pages[page_number - 1]
+        drop_signature_values([source])
+        page = writer.add_page(source)
         # page.rotate() adds to the current /Rotate (270 + 90 = 360), so the
         # total is written modulo 360 instead.
         total = (page.rotation + rotation) % 360

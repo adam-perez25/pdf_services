@@ -12,6 +12,7 @@ from pypdf.generic import (
     NumberObject,
     TextStringObject,
 )
+import pytest
 
 
 def form_pdf() -> bytes:
@@ -138,3 +139,121 @@ def test_a_broken_form_does_not_stop_the_split(client):
 
     assert response.status_code == 200
     assert len(PdfReader(BytesIO(response.content)).pages) == 3
+
+
+def button_and_choice_pdf() -> bytes:
+    """Three pages with one button of the radio group "ciudad" each, which
+    exports the names in /Opt, and a list "lista" on page 1."""
+    writer = PdfWriter()
+    pages = [writer.add_blank_page(200, 200) for _ in range(3)]
+    group = DictionaryObject({
+        NameObject("/FT"): NameObject("/Btn"),
+        NameObject("/Ff"): NumberObject(1 << 15),
+        NameObject("/T"): TextStringObject("ciudad"),
+        NameObject("/Opt"): ArrayObject(TextStringObject(value) for value in ("uno", "dos", "tres")),
+    })
+    group_reference = writer._add_object(group)
+    buttons = [
+        writer._add_object(DictionaryObject({
+            NameObject("/Type"): NameObject("/Annot"),
+            NameObject("/Subtype"): NameObject("/Widget"),
+            NameObject("/Rect"): ArrayObject(NumberObject(value) for value in (10, 10, 30, 30)),
+            NameObject("/Parent"): group_reference,
+        }))
+        for _ in pages
+    ]
+    group[NameObject("/Kids")] = ArrayObject(buttons)
+    choice = writer._add_object(DictionaryObject({
+        NameObject("/Type"): NameObject("/Annot"),
+        NameObject("/Subtype"): NameObject("/Widget"),
+        NameObject("/Rect"): ArrayObject(NumberObject(value) for value in (50, 50, 150, 70)),
+        NameObject("/FT"): NameObject("/Ch"),
+        NameObject("/T"): TextStringObject("lista"),
+        NameObject("/Opt"): ArrayObject(TextStringObject(value) for value in ("a", "b", "c")),
+    }))
+    for number, (page, button) in enumerate(zip(pages, buttons)):
+        page[NameObject("/Annots")] = ArrayObject([button, choice] if number == 0 else [button])
+    writer.root_object[NameObject("/AcroForm")] = DictionaryObject({
+        NameObject("/Fields"): ArrayObject([group_reference, choice]),
+    })
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("order", "expected"),
+    [([2], ["dos"]), ([3, 1], ["tres", "uno"]), ([2, 2], ["dos", "dos"]), ([1, 2, 3], ["uno", "dos", "tres"])],
+)
+def test_export_values_follow_their_buttons(client, order, expected):
+    response = client.post(
+        "/api/edit-pages",
+        files={"file": ("ficha.pdf", button_and_choice_pdf())},
+        data={"pages": json.dumps([{"page": page} for page in order])},
+    )
+
+    fields = {
+        field.get_object()["/T"]: field.get_object()
+        for field in PdfReader(BytesIO(response.content)).trailer["/Root"]["/AcroForm"]["/Fields"]
+    }
+    assert list(fields["ciudad"]["/Opt"]) == expected
+    if 1 in order:
+        # The options of a list are not tied to widgets and stay whole.
+        assert list(fields["lista"]["/Opt"]) == ["a", "b", "c"]
+
+
+def signed_pdf(merged: bool, target: str) -> bytes:
+    """A signature on page 1 whose value points (/Data) at page 2 or at the
+    whole document."""
+    writer = PdfWriter()
+    pages = [writer.add_blank_page(200, 200) for _ in range(2)]
+    for number, page in enumerate(pages, start=1):
+        stream = DecodedStreamObject()
+        stream.set_data(f"% CONTENT-OF-PAGE-{number}".encode("ascii"))
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    data = pages[1] if target == "page" else writer.root_object
+    signature = writer._add_object(DictionaryObject({
+        NameObject("/Type"): NameObject("/Sig"),
+        NameObject("/Reference"): ArrayObject([DictionaryObject({
+            NameObject("/Type"): NameObject("/SigRef"),
+            NameObject("/Data"): data.indirect_reference,
+        })]),
+    }))
+    widget = DictionaryObject({
+        NameObject("/Type"): NameObject("/Annot"),
+        NameObject("/Subtype"): NameObject("/Widget"),
+        NameObject("/Rect"): ArrayObject(NumberObject(value) for value in (10, 10, 100, 30)),
+    })
+    widget_reference = writer._add_object(widget)
+    field = widget if merged else DictionaryObject()
+    field_reference = widget_reference if merged else writer._add_object(field)
+    field.update({
+        NameObject("/FT"): NameObject("/Sig"),
+        NameObject("/T"): TextStringObject("firma"),
+        NameObject("/V"): signature,
+        NameObject("/DV"): signature,
+    })
+    if not merged:
+        field[NameObject("/Kids")] = ArrayObject([widget_reference])
+        widget[NameObject("/Parent")] = field_reference
+    pages[0][NameObject("/Annots")] = ArrayObject([widget_reference])
+    writer.root_object[NameObject("/AcroForm")] = DictionaryObject({
+        NameObject("/Fields"): ArrayObject([field_reference]),
+    })
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+@pytest.mark.parametrize("target", ["page", "root"])
+@pytest.mark.parametrize("merged", [True, False])
+def test_a_signature_value_does_not_drag_excluded_pages_along(client, merged, target):
+    response = client.post(
+        "/api/split", files={"file": ("firmado.pdf", signed_pdf(merged, target))}, data={"end_page": 1}
+    )
+
+    assert response.status_code == 200
+    assert b"CONTENT-OF-PAGE-1" in response.content
+    assert b"CONTENT-OF-PAGE-2" not in response.content
+    [field] = PdfReader(BytesIO(response.content)).get_fields().values()
+    assert "/V" not in field and "/DV" not in field
