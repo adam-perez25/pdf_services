@@ -7,7 +7,7 @@ from pypdf import PdfReader, PdfWriter
 import pytest
 
 import app.routers.stamp as stamp_router
-from conftest import make_pdf
+from conftest import make_pdf, shared_contents_pdf
 
 
 def stamp(client, content: bytes, filename: str = "informe.pdf", **data):
@@ -259,3 +259,13 @@ def test_other_rotations_get_a_clear_message(client, sample_pdf, rotation):
 
     assert response.status_code == 400
     assert response.json()["detail"] == "La rotación debe ser 0 o 45 grados."
+
+
+@pytest.mark.parametrize("as_array", [False, True])
+def test_pages_sharing_a_content_stream_get_only_their_own_number(client, as_array):
+    response = stamp(client, shared_contents_pdf(3, as_array), mode="numbers")
+
+    assert response.status_code == 200
+    assert [text.split() for text in page_texts(response.content)] == [
+        ["Base", "1"], ["Base", "2"], ["Base", "3"],
+    ]

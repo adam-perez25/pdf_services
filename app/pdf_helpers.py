@@ -2,13 +2,15 @@
 files, the pdfium lock, bytes before the header), parsing page selections and
 JSON form fields, and the page geometry used by the stamp and sign overlays.
 """
+from collections import Counter
 import json
 from pathlib import Path
 import re
 import threading
 
 from fastapi import HTTPException
-from pypdf import PageObject, PdfReader
+from pypdf import PageObject, PdfReader, PdfWriter
+from pypdf.generic import ArrayObject, DecodedStreamObject, IndirectObject, NameObject
 import pypdfium2
 
 from app.documents import open_pdfium_document
@@ -178,3 +180,21 @@ def visible_page_box(page: PageObject) -> tuple[list[str], float, float]:
     else:
         matrix, shown = (1, 0, 0, 1, x0, y0), (width, height)
     return [pdf_number(value) for value in matrix], *shown
+
+
+def unshare_contents(writer: PdfWriter, pages: list[PageObject]) -> None:
+    """pypdf's merge_page rewrites a page's content stream in place, so a
+    stream that several pages point to would collect every page's overlay.
+    Give each of these pages its own copy before merging onto it."""
+    def references(page: PageObject) -> set[int]:
+        contents = page.raw_get("/Contents") if "/Contents" in page else None
+        items = [contents]
+        if contents is not None and isinstance(contents.get_object(), ArrayObject):
+            items += contents.get_object()
+        return {item.idnum for item in items if isinstance(item, IndirectObject)}
+
+    users = Counter(idnum for page in writer.pages for idnum in references(page))
+    for page in [page for page in pages if any(users[idnum] > 1 for idnum in references(page))]:
+        copy = DecodedStreamObject()
+        copy.set_data(page.get_contents().get_data())
+        page[NameObject("/Contents")] = writer._add_object(copy)

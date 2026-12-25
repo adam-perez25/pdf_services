@@ -10,7 +10,7 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, FloatObject, Na
 from app import heavy_jobs
 from app.errors import processing_error
 from app.heavy_jobs import job_estimate_mb
-from app.pdf_helpers import open_pdf_reader, pdf_number, visible_page_box
+from app.pdf_helpers import open_pdf_reader, pdf_number, unshare_contents, visible_page_box
 from app.uploads import check_upload_sizes, clean_output_name, file_download, upload_size, write_pdf_to_file
 
 
@@ -231,6 +231,7 @@ def stamp_pdf(
             with heavy_jobs.heavy_job(job_estimate_mb("stamp", upload_size(file))):
                 writer = PdfWriter(clone_from=open_pdf_reader(file.file))
                 last = first + len(writer.pages) - 1 if mode == "numbers" else 0
+                unshare_contents(writer, list(writer.pages))
                 for index, page in enumerate(writer.pages):
                     _, width, height = visible_page_box(page)
                     if mode == "numbers":
