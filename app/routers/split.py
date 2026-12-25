@@ -9,7 +9,7 @@ from pypdf import PdfWriter
 from app import cancellation, config, heavy_jobs
 from app.documents import protect_from_sweeper
 from app.errors import is_disk_full, logger, processing_error
-from app.form_helpers import keep_form_fields
+from app.form_helpers import drop_signature_values, keep_form_fields
 from app.heavy_jobs import job_estimate_mb
 from app.pdf_helpers import check_page_list_total, open_pdf_reader, parse_page_ranges, parse_user_json
 from app.uploads import (
@@ -69,6 +69,7 @@ def split_pdf(
                 )
 
             writer = PdfWriter()
+            drop_signature_values(reader.pages[start_page - 1:end_page])
             for page_index in range(start_page - 1, end_page):
                 writer.add_page(reader.pages[page_index])
             keep_form_fields(writer, reader.pages[start_page - 1:end_page])
@@ -180,6 +181,7 @@ def split_pdf_zip(
                 # in memory as a whole.
                 writer = PdfWriter()
                 try:
+                    drop_signature_values(reader.pages[start - 1:end])
                     for page_index in range(start - 1, end):
                         writer.add_page(reader.pages[page_index])
                     keep_form_fields(writer, reader.pages[start - 1:end])
