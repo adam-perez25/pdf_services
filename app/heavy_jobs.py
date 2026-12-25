@@ -4,7 +4,10 @@ Two jobs on 500 MB files at once could exceed the container's memory
 (mem_limit 3g), so each job reserves an estimate of the memory it needs from
 a shared budget (config.HEAVY_JOB_BUDGET_MB) and waits in line while the
 budget is used up. Small jobs (the usual few-MB PDFs) skip the line entirely,
-so they never wait.
+so they never wait for memory.
+
+The external programs also have a fixed number of slots each (tool_slot),
+which every job takes, small ones included.
 
 Endpoints wrap their processing in heavy_jobs.heavy_job(...) (through the
 module, so tests can replace it), after the cheap validations.
@@ -142,6 +145,47 @@ class HeavyJobLimiter:
 
 
 HEAVY_JOBS = HeavyJobLimiter()
+# The same queue counts the slots of each external program: every job asks for 1.
+TOOL_LIMITERS = {tool: HeavyJobLimiter() for tool in config.TOOL_CONCURRENCY}
+TOOL_BUSY_MESSAGE = (
+    "El servidor está ocupado con otras conversiones. "
+    "Inténtalo de nuevo en unos minutos."
+)
+
+
+@contextmanager
+def tool_slot(tool: str, uploads: list[UploadFile] = ()):
+    """Hold one of the slots of an external program while a job runs.
+
+    Take it before heavy_job, so a job waiting for the program holds no memory.
+    Waits, cancels and answers 503 like heavy_job.
+    """
+    limiter = TOOL_LIMITERS[tool]
+    _take(limiter, 1, config.TOOL_CONCURRENCY[tool], config.TOOL_MAX_WAITING, TOOL_BUSY_MESSAGE, uploads)
+    try:
+        yield
+    finally:
+        limiter.release(1)
+
+
+def _take(limiter: HeavyJobLimiter, amount: int, budget: int, max_waiting: int, busy_message: str, uploads) -> None:
+    """Wait for a turn in `limiter`, or close `uploads` and raise (503, 499)."""
+    try:
+        acquired = limiter.acquire(
+            amount, budget, config.HEAVY_JOB_WAIT_SECONDS, max_waiting, cancellation.current_check()
+        )
+    except cancellation.JobCancelled:
+        for upload in uploads:
+            upload.file.close()
+        raise
+    if not acquired:
+        for upload in uploads:
+            upload.file.close()
+        raise HTTPException(
+            status_code=503,
+            detail=busy_message,
+            headers={"Retry-After": str(HEAVY_JOB_RETRY_AFTER_SECONDS)},
+        )
 
 
 @contextmanager
@@ -156,23 +200,7 @@ def heavy_job(megabytes: int, uploads: list[UploadFile] = ()):
     if megabytes < HEAVY_JOB_MIN_MB:
         yield
         return
-    try:
-        acquired = HEAVY_JOBS.acquire(
-            megabytes, config.HEAVY_JOB_BUDGET_MB, config.HEAVY_JOB_WAIT_SECONDS, config.HEAVY_JOB_MAX_WAITING,
-            cancellation.current_check(),
-        )
-    except cancellation.JobCancelled:
-        for upload in uploads:
-            upload.file.close()
-        raise
-    if not acquired:
-        for upload in uploads:
-            upload.file.close()
-        raise HTTPException(
-            status_code=503,
-            detail=HEAVY_JOB_BUSY_MESSAGE,
-            headers={"Retry-After": str(HEAVY_JOB_RETRY_AFTER_SECONDS)},
-        )
+    _take(HEAVY_JOBS, megabytes, config.HEAVY_JOB_BUDGET_MB, config.HEAVY_JOB_MAX_WAITING, HEAVY_JOB_BUSY_MESSAGE, uploads)
     try:
         yield
     finally:

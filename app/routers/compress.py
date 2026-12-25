@@ -62,6 +62,7 @@ def compress_pdf(
     try:
         # A big PDF can take longer than DOCUMENT_TTL_SECONDS to compress.
         with cancellation.cancellable_job(request), \
+                heavy_jobs.tool_slot("ghostscript"), \
                 heavy_jobs.heavy_job(job_estimate_mb("compress", upload_size(file))), \
                 protect_from_sweeper(input_path, output_path):
             with input_path.open("wb") as destination:

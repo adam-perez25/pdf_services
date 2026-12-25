@@ -92,6 +92,7 @@ def ghostscript_rewrite(
 
     try:
         with cancellation.cancellable_job(request), \
+                heavy_jobs.tool_slot("ghostscript", [file]), \
                 heavy_jobs.heavy_job(job_estimate_mb(kind, upload_size(file)), [file]), \
                 protect_from_sweeper(input_path, output_path), \
                 tempfile.TemporaryDirectory(prefix="pdf-toolkit-gs-") as scratch:

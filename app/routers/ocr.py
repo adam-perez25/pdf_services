@@ -151,6 +151,7 @@ def ocr_pdf(
 
     # OCR can run for hours on a big scan: keep the sweep away from its files.
     with cancellation.cancellable_job(request), \
+            heavy_jobs.tool_slot("ocr", [file]), \
             heavy_jobs.heavy_job(job_estimate_mb("ocr", upload_size(file)), [file]), \
             protect_from_sweeper(input_path, output_path):
         try:
