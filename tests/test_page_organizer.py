@@ -11,7 +11,7 @@ import app.config as config
 import app.documents as documents
 import app.main as main
 import app.routers.pages as pages_router
-from conftest import page_layout
+from conftest import filled_form_pdf, page_layout
 
 
 def upload(client, content: bytes) -> str:
@@ -149,3 +149,12 @@ def test_two_users_with_the_same_file_are_independent(client, sample_pdf, docume
     response = client.post(f"/api/documents/{second}/edit", data={"pages": json.dumps([{"page": 4}])})
     assert page_layout(response.content) == [(400, 0)]
     assert list(documents_dir.iterdir()) == []
+
+
+def test_thumbnails_draw_filled_form_fields(client):
+    document_id = client.post("/api/documents", files={"file": ("ficha.pdf", filled_form_pdf())}).json()["id"]
+
+    response = client.get(f"/api/documents/{document_id}/pages/1", params={"width": 200})
+
+    assert response.status_code == 200
+    assert Image.open(BytesIO(response.content)).convert("L").getpixel((100, 100)) < 30

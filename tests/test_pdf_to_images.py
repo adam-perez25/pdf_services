@@ -9,7 +9,7 @@ import app.config as config
 import app.errors as errors
 import app.pdf_helpers as pdf_helpers
 import app.routers.pdf_to_images as pdf_to_images_router
-from conftest import make_pdf
+from conftest import filled_form_pdf, make_pdf
 
 
 def convert(client, content: bytes, **data):
@@ -287,3 +287,12 @@ def test_reversed_range_says_why(client):
 
     assert response.status_code == 400
     assert "el inicio no puede ser mayor que el final" in response.json()["detail"]
+
+
+def test_filled_form_fields_are_drawn(client):
+    response = client.post(
+        "/api/pdf-to-images", files={"file": ("ficha.pdf", filled_form_pdf())}, data={"dpi": "72"}
+    )
+
+    assert response.status_code == 200
+    assert Image.open(BytesIO(response.content)).convert("L").getpixel((100, 100)) < 30
