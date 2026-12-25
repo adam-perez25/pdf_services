@@ -137,7 +137,20 @@ def sweep_documents_forever() -> None:
             logger.exception("No se pudieron limpiar los documentos temporales.")
 
 
+# The scratch folders this app makes for Ghostscript, OCR and LibreOffice: its
+# own prefix plus the 8 characters mkdtemp adds, so nothing else can match.
+SCRATCH_FOLDER_NAME = re.compile(r"pdf-toolkit-(?:gs|ocr|office)-[a-z0-9_]{8}")
+
+
+def remove_leftover_scratch_folders() -> None:
+    """A crash or a kill leaves them behind; only safe to call at startup."""
+    for path in config.TEMP_DIR.iterdir():
+        if SCRATCH_FOLDER_NAME.fullmatch(path.name) and path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+
+
 def start_document_sweeper() -> None:
     # Anything left from a previous run (crash, `docker restart`) is stale.
     remove_expired_documents(max_age=0)
+    remove_leftover_scratch_folders()
     threading.Thread(target=sweep_documents_forever, daemon=True).start()

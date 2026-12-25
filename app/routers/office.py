@@ -164,7 +164,7 @@ def convert_office_to_pdf(
         with cancellation.cancellable_job(request), \
                 heavy_jobs.tool_slot("libreoffice"), \
                 heavy_jobs.heavy_job(job_estimate_mb("office", upload_size(file))), \
-                tempfile.TemporaryDirectory() as temporary_directory:
+                tempfile.TemporaryDirectory(prefix="pdf-toolkit-office-") as temporary_directory:
             temporary_path = Path(temporary_directory)
             input_path = temporary_path / f"source{file_extension}"
             with input_path.open("wb") as destination:

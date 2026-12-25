@@ -32,6 +32,8 @@ def env_int(name: str, default: int, minimum: int, maximum: int) -> int:
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+# Where the scratch folders of the external tools are made.
+TEMP_DIR = Path(tempfile.gettempdir())
 DOCUMENTS_DIR = Path(tempfile.gettempdir()) / "pdf-toolkit-documents"
 DOCUMENTS_DIR.mkdir(exist_ok=True)
 DOCUMENT_TTL_SECONDS = env_int("DOCUMENT_TTL_SECONDS", 30 * 60, 60, 7 * 24 * 3600)
