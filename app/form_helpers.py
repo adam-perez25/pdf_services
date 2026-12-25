@@ -8,6 +8,8 @@ from the pages left out comes along.
 from pypdf import PageObject, PdfWriter
 from pypdf.generic import ArrayObject, DictionaryObject, NameObject
 
+from app.errors import logger
+
 
 # What a field (not a widget) carries. /Kids and /Parent are rebuilt; scripts
 # (/AA) are not carried over.
@@ -20,6 +22,15 @@ MAX_FIELD_DEPTH = 32
 
 
 def keep_form_fields(writer: PdfWriter, sources: list[PageObject]) -> None:
+    """Like _rebuild_form, but a damaged form only loses its fields: the pages
+    are still worth returning."""
+    try:
+        _rebuild_form(writer, sources)
+    except Exception as error:
+        logger.warning("Could not keep the form fields: %s", error)
+
+
+def _rebuild_form(writer: PdfWriter, sources: list[PageObject]) -> None:
     """Give `writer` the form fields of its pages, once all of them are added.
 
     sources[i] is the page that writer.pages[i] was copied from. A page added

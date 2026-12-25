@@ -126,3 +126,15 @@ def test_a_pdf_without_a_form_gets_none(client, sample_pdf):
     response = client.post("/api/split", files={"file": ("a.pdf", sample_pdf)})
 
     assert "/AcroForm" not in PdfReader(BytesIO(response.content)).trailer["/Root"]
+
+
+def test_a_broken_form_does_not_stop_the_split(client):
+    writer = PdfWriter(clone_from=BytesIO(form_pdf()))
+    writer.root_object[NameObject("/AcroForm")] = NumberObject(7)
+    output = BytesIO()
+    writer.write(output)
+
+    response = client.post("/api/split", files={"file": ("rota.pdf", output.getvalue())})
+
+    assert response.status_code == 200
+    assert len(PdfReader(BytesIO(response.content)).pages) == 3
