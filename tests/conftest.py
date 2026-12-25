@@ -73,3 +73,27 @@ def shared_contents_pdf(page_count: int, as_array: bool = False) -> bytes:
     output = BytesIO()
     writer.write(output)
     return output.getvalue()
+
+
+def sideways_text_pdf() -> bytes:
+    """A portrait page whose text runs from bottom to top, which makes
+    Ghostscript's automatic page rotation turn the page."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(595, 842)
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    })
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)}),
+    })
+    stream = DecodedStreamObject()
+    lines = "".join(
+        f"BT /F1 14 Tf 0 1 -1 0 {60 + 20 * n} 60 Tm (Texto escrito de lado en la pagina) Tj ET\n" for n in range(20)
+    )
+    stream.set_data(lines.encode("ascii"))
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()

@@ -81,6 +81,8 @@ def compress_pdf(
                     "-dNOPAUSE",
                     "-dQUIET",
                     "-sDEVICE=pdfwrite",
+                    # Never turn pages to follow the direction of their text.
+                    "-dAutoRotatePages=/None",
                     "-dCompatibilityLevel=1.5",
                     f"-dPDFSETTINGS={COMPRESSION_LEVELS[level]}",
                     "-dDetectDuplicateImages=true",

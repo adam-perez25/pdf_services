@@ -9,7 +9,7 @@ import app.config as config
 import app.external_tools as external_tools
 import app.heavy_jobs as heavy_jobs
 import app.routers.pdfa as pdfa_router
-from conftest import make_pdf
+from conftest import make_pdf, sideways_text_pdf
 
 needs_ghostscript = pytest.mark.skipif(
     external_tools.find_ghostscript() is None or external_tools.find_srgb_profile() is None,
@@ -225,3 +225,13 @@ def test_cross_site_requests_are_refused(client):
     for path in ("/api/pdfa", "/api/repair"):
         response = client.post(path, files={"file": ("a.pdf", make_pdf(1))}, headers={"Sec-Fetch-Site": "cross-site"})
         assert response.status_code == 403
+
+
+@needs_ghostscript
+@pytest.mark.parametrize("call", [pdfa, repair])
+def test_pages_with_sideways_text_keep_their_orientation(client, call):
+    response = call(client, sideways_text_pdf())
+
+    assert response.status_code == 200
+    page = PdfReader(BytesIO(response.content)).pages[0]
+    assert (page.rotation, page.mediabox.width < page.mediabox.height) == (0, True)
