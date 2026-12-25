@@ -115,6 +115,8 @@ def ghostscript_rewrite(
                     "-dNOPAUSE",
                     "-dQUIET",
                     "-sDEVICE=pdfwrite",
+                    # Never turn pages to follow the direction of their text.
+                    "-dAutoRotatePages=/None",
                     *options,
                     f"-sOutputFile={output_path}",
                     *leading_files,

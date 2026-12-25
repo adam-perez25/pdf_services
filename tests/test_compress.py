@@ -6,7 +6,7 @@ import pytest
 
 import app.external_tools as external_tools
 import app.routers.compress as compress_router
-from conftest import make_pdf
+from conftest import make_pdf, sideways_text_pdf
 
 needs_ghostscript = pytest.mark.skipif(external_tools.find_ghostscript() is None, reason="Ghostscript is not installed")
 
@@ -93,3 +93,23 @@ def test_missing_ghostscript_is_reported(client, monkeypatch, documents_dir):
 
     assert response.status_code == 503
     assert list(documents_dir.iterdir()) == []
+
+
+@needs_ghostscript
+def test_pages_with_sideways_text_keep_their_orientation(client, monkeypatch):
+    # The original is returned when it is smaller, so look at what Ghostscript wrote.
+    outputs = []
+    run_tool = external_tools.run_tool
+
+    def spy(command, timeout, env=None):
+        result = run_tool(command, timeout, env)
+        output = next(arg for arg in command if arg.startswith("-sOutputFile=")).split("=", 1)[1]
+        outputs.append(PdfReader(output).pages[0].rotation)
+        return result
+
+    monkeypatch.setattr(external_tools, "run_tool", spy)
+
+    response = compress(client, sideways_text_pdf())
+
+    assert response.status_code == 200
+    assert outputs == [0]
