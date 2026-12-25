@@ -13,10 +13,17 @@ const setSplitStatus = statusSetter(splitStatus);
 const progress = uploadProgress(splitStatus);
 
 let selectedFile = null;
+// Only the names the user typed, keyed by range; the rest follow the range.
+const typedRangeNames = new Map();
 
 splitFileInput.addEventListener("change", () => setSplitFile(splitFileInput.files[0] || null));
 splitMode.addEventListener("change", updateSplitModeFields);
 splitRanges.addEventListener("input", renderRangeNameFields);
+splitRangeNames.addEventListener("input", (event) => {
+    const { rangeKey } = event.target.dataset;
+    if (event.target.value) typedRangeNames.set(rangeKey, event.target.value);
+    else typedRangeNames.delete(rangeKey);
+});
 
 setupDropzone(splitDropzone, (files) => setSplitFile(files.find(isPdf) || null));
 
@@ -35,7 +42,6 @@ function updateSplitModeFields() {
 
 function renderRangeNameFields() {
     if (splitMode.value !== "ranges") return;
-    const previousNames = [...splitRangeNames.querySelectorAll("input")].map((input) => input.value);
     let ranges;
     try {
         ranges = parseRanges(splitRanges.value, Number.MAX_SAFE_INTEGER);
@@ -45,12 +51,17 @@ function renderRangeNameFields() {
         return;
     }
 
+    const seen = new Map();
     splitRangeNames.innerHTML = ranges.map((range, index) => {
         const rangeLabel = range.start === range.end ? `Página ${range.start}` : `Páginas ${range.start}-${range.end}`;
-        const name = previousNames[index] || `split-${range.start}-${range.end}`;
+        // A range listed twice gets a key (and a name) of its own each time.
+        const span = `${range.start}-${range.end}`;
+        seen.set(span, (seen.get(span) || 0) + 1);
+        const key = `${span}-${seen.get(span)}`;
+        const name = typedRangeNames.get(key) || `split-${span}`;
         return `<label class="name-field range-name-field">
             <span>Nombre para ${rangeLabel}</span>
-            <input type="text" data-range-name="${index}" value="${escapeHtml(name)}" maxlength="120" autocomplete="off">
+            <input type="text" data-range-name="${index}" data-range-key="${key}" value="${escapeHtml(name)}" maxlength="120" autocomplete="off">
         </label>`;
     }).join("");
     splitRangeNames.hidden = ranges.length === 0;
@@ -129,6 +140,7 @@ function resetSplitForm() {
     splitOutputName.value = "split-pdf";
     splitRanges.value = "";
     splitRangeNames.innerHTML = "";
+    typedRangeNames.clear();
     splitMode.value = "pages";
     updateSplitModeFields();
 }
