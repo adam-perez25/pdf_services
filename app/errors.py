@@ -1,6 +1,7 @@
 """Error helpers shared by the endpoints: Spanish messages for users, raw
 errors only in the server log.
 """
+import errno
 import logging
 
 from fastapi import HTTPException
@@ -23,3 +24,13 @@ ENCRYPTED_PDF_MESSAGE = (
 
 def encrypted_pdf() -> HTTPException:
     return HTTPException(status_code=400, detail=ENCRYPTED_PDF_MESSAGE)
+
+
+def is_disk_full(error: BaseException | None) -> bool:
+    # Closing a ZIP after a failed write can raise a second error, so the
+    # original one may be further down the context chain.
+    while error is not None:
+        if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+            return True
+        error = error.__context__
+    return False

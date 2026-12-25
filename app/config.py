@@ -75,6 +75,11 @@ PDF_TO_IMAGES_MAX_TIMEOUT_SECONDS = env_int("PDF_TO_IMAGES_MAX_TIMEOUT_SECONDS",
 
 OFFICE_TIMEOUT_SECONDS = env_int("OFFICE_TIMEOUT_SECONDS", 300, 10, 24 * 3600)
 
+# split-zip writes every part into one ZIP in the temporary folder: at most this
+# much in total, and always leaving this much of the disk free.
+SPLIT_ZIP_MAX_MB = env_int("SPLIT_ZIP_MAX_MB", 4000, 1, 1_000_000)
+SPLIT_ZIP_MIN_FREE_MB = env_int("SPLIT_ZIP_MIN_FREE_MB", 512, 0, 1_000_000)
+
 # Ghostscript's time grows with the page count, so the timeout does too:
 # base + per page, capped. 20 pages get 640 s, 1000 pages 2600 s.
 COMPRESSION_TIMEOUT_SECONDS = env_int("COMPRESSION_TIMEOUT_SECONDS", 600, 10, 24 * 3600)

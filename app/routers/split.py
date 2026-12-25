@@ -1,13 +1,14 @@
 """Split a PDF: one range, or several parts in a ZIP; plus /api/pdf-info."""
 from pathlib import Path
+import shutil
 import zipfile
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from pypdf import PdfWriter
 
-from app import heavy_jobs
+from app import cancellation, config, heavy_jobs
 from app.documents import protect_from_sweeper
-from app.errors import processing_error
+from app.errors import is_disk_full, logger, processing_error
 from app.heavy_jobs import job_estimate_mb
 from app.pdf_helpers import check_page_list_total, open_pdf_reader, parse_page_ranges, parse_user_json
 from app.uploads import (
@@ -83,6 +84,25 @@ def split_pdf(
 
 
 SPLIT_MAX_RANGES = 500
+SPLIT_DISK_FULL_MESSAGE = (
+    "No hay espacio suficiente en el disco temporal del servidor para dividir este PDF. "
+    "Elige menos rangos o inténtalo más tarde."
+)
+
+
+def check_split_zip_space(total_bytes: int, part_bytes: int) -> None:
+    """Called with each part on disk, before it is copied into the ZIP."""
+    if total_bytes > config.SPLIT_ZIP_MAX_MB * 1024 * 1024:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Las partes ocuparían en total más del máximo de {config.SPLIT_ZIP_MAX_MB} MB. "
+                "Divide el PDF por rangos en varias veces."
+            ),
+        )
+    free = shutil.disk_usage(config.DOCUMENTS_DIR).free
+    if free - part_bytes < config.SPLIT_ZIP_MIN_FREE_MB * 1024 * 1024:
+        raise HTTPException(status_code=507, detail=SPLIT_DISK_FULL_MESSAGE)
 
 
 def parse_part_names(value: str, count: int) -> list[str | None]:
@@ -105,6 +125,7 @@ def parse_part_names(value: str, count: int) -> list[str | None]:
 
 @router.post("/api/split-zip")
 def split_pdf_zip(
+    request: Request,
     file: UploadFile = File(...),
     mode: str = Form("pages"),
     ranges: str = Form(""),
@@ -124,7 +145,8 @@ def split_pdf_zip(
     check_upload_sizes([file])
 
     try:
-        with heavy_jobs.heavy_job(job_estimate_mb("split", upload_size(file))):
+        with cancellation.cancellable_job(request), \
+                heavy_jobs.heavy_job(job_estimate_mb("split", upload_size(file))):
             reader = open_pdf_reader(file.file)
             page_count = len(reader.pages)
             base = clean_base_name(base_name, "split-pdf")
@@ -174,9 +196,14 @@ def split_pdf_zip(
                 with protect_from_sweeper(zip_path), zipfile.ZipFile(
                     zip_path, "w", compression=zipfile.ZIP_STORED
                 ) as archive:
+                    total_bytes = 0
                     for (start, end), part_name in zip(parts, part_names):
+                        cancellation.raise_if_cancelled()
                         part_path = build_part(start, end)
                         try:
+                            part_bytes = part_path.stat().st_size
+                            total_bytes += part_bytes
+                            check_split_zip_space(total_bytes, part_bytes)
                             archive.write(part_path, part_name)
                         finally:
                             part_path.unlink(missing_ok=True)
@@ -186,6 +213,9 @@ def split_pdf_zip(
     except HTTPException:
         raise
     except Exception as error:
+        if is_disk_full(error):
+            logger.warning("Disk full while splitting a PDF: %s", error)
+            raise HTTPException(status_code=507, detail=SPLIT_DISK_FULL_MESSAGE) from error
         raise processing_error("No se pudo dividir el PDF.", error) from error
     finally:
         file.file.close()

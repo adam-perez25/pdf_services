@@ -1,7 +1,6 @@
 """PDF to images: render pages as PNG/JPG, with up-front pixel, disk and
 time guards (the limits are config.PDF_TO_IMAGES_*).
 """
-import errno
 from io import BytesIO
 import math
 from pathlib import Path
@@ -16,7 +15,7 @@ from starlette.background import BackgroundTask
 
 from app import config, heavy_jobs
 from app.documents import protect_from_sweeper
-from app.errors import logger, processing_error
+from app.errors import is_disk_full, logger, processing_error
 from app.heavy_jobs import job_estimate_mb
 from app.pdf_helpers import PDFIUM_LOCK, open_pdfium_checked, selected_page_numbers
 from app.uploads import (
@@ -79,16 +78,6 @@ def format_megapixels_es(pixels: float) -> str:
     if megapixels < 10:
         return f"{megapixels:.1f}".replace(".", ",")
     return f"{round(megapixels):,}".replace(",", ".")
-
-
-def is_disk_full(error: BaseException | None) -> bool:
-    # Closing the ZIP after a failed write can raise a second error, so the
-    # original one may be further down the context chain.
-    while error is not None:
-        if isinstance(error, OSError) and error.errno == errno.ENOSPC:
-            return True
-        error = error.__context__
-    return False
 
 
 def check_pdf_to_images_budget(total_pixels: float, page_total: int, dpi: int, image_format: str):
