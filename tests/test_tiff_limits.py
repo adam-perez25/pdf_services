@@ -49,3 +49,11 @@ def test_tiffs_within_the_limits_are_converted(client, monkeypatch):
     monkeypatch.setattr(config, "TIFF_MAX_MEGAPIXELS", 1)
 
     assert convert(client, tiff(3), tiff(3)).status_code == 200
+
+
+@pytest.mark.parametrize("length", [156, 228])  # cut inside a later frame's header
+def test_a_damaged_tiff_is_named_in_the_error(client, length):
+    response = convert(client, tiff(1), tiff(3)[:length])
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "El archivo 1.tif no es una imagen válida."

@@ -56,7 +56,7 @@ def image_page(frame: Image.Image) -> Image.Image:
             upright.close()
 
 
-def check_tiff_totals(images: list[UploadFile]) -> None:
+def check_tiff_totals(images: list[UploadFile], invalid_image) -> None:
     """Reject TIFF files with too many pages or pixels between them.
 
     Only the headers are read, one frame at a time, stopping at the limit, so
@@ -65,29 +65,33 @@ def check_tiff_totals(images: list[UploadFile]) -> None:
     frames = pixels = 0
     for image_file in images:
         image_file.file.seek(0)
-        with Image.open(image_file.file, formats=ALLOWED_IMAGE_FORMATS) as image:
-            index = 0
-            while image.format == "TIFF":
-                frames += 1
-                pixels += image.width * image.height
-                if frames > config.TIFF_MAX_FRAMES:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Los archivos TIFF pueden sumar como máximo {config.TIFF_MAX_FRAMES} páginas.",
-                    )
-                if pixels > config.TIFF_MAX_MEGAPIXELS * 1_000_000:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            "Los archivos TIFF pueden sumar como máximo "
-                            f"{config.TIFF_MAX_MEGAPIXELS} millones de píxeles."
-                        ),
-                    )
-                index += 1
-                try:
-                    image.seek(index)
-                except EOFError:
-                    break
+        try:
+            with Image.open(image_file.file, formats=ALLOWED_IMAGE_FORMATS) as image:
+                index = 0
+                while image.format == "TIFF":
+                    frames += 1
+                    pixels += image.width * image.height
+                    if frames > config.TIFF_MAX_FRAMES:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Los archivos TIFF pueden sumar como máximo {config.TIFF_MAX_FRAMES} páginas.",
+                        )
+                    if pixels > config.TIFF_MAX_MEGAPIXELS * 1_000_000:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=(
+                                "Los archivos TIFF pueden sumar como máximo "
+                                f"{config.TIFF_MAX_MEGAPIXELS} millones de píxeles."
+                            ),
+                        )
+                    index += 1
+                    try:
+                        image.seek(index)
+                    except EOFError:
+                        break
+        except (UnidentifiedImageError, OSError, SyntaxError, ValueError, TypeError,
+                Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
+            raise invalid_image(image_file) from error
         image_file.file.seek(0)
 
 
@@ -115,11 +119,7 @@ def images_to_pdf(
             image_pixels(image_file, ALLOWED_IMAGE_FORMATS, invalid_image(image_file))
             for image_file in images
         )
-        try:
-            check_tiff_totals(images)
-        except (UnidentifiedImageError, OSError, SyntaxError, ValueError,
-                Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
-            raise HTTPException(status_code=400, detail="Una de las imágenes TIFF no es válida.") from error
+        check_tiff_totals(images, invalid_image)
         estimate = job_estimate_mb(
             "images-to-pdf", *map(upload_size, images), minimum_mb=decoded_image_mb(largest)
         )
