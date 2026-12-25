@@ -2,6 +2,7 @@ from io import BytesIO
 
 from PIL import Image
 from pypdf import PdfReader
+import pypdfium2
 import pytest
 
 import app.external_tools as external_tools
@@ -220,3 +221,42 @@ def test_huge_later_tiff_frame_is_rejected(client):
 
     assert response.status_code == 400
     assert "demasiado grande" in response.json()["detail"]
+
+
+def gray16_image(value: int, format: str, **options) -> bytes:
+    output = BytesIO()
+    Image.new("I;16", (100, 100), value).save(output, format=format, **options)
+    return output.getvalue()
+
+
+def center_gray(content: bytes) -> int:
+    with pdf_helpers.PDFIUM_LOCK:
+        document = pypdfium2.PdfDocument(content)
+        try:
+            image = document[0].render(scale=1).to_pil().convert("L")
+        finally:
+            document.close()
+    return image.getpixel((image.width // 2, image.height // 2))
+
+
+@pytest.mark.parametrize("format", ["PNG", "TIFF"])
+def test_16_bit_grays_are_scaled_instead_of_clipped_to_white(client, format):
+    response = convert(client, gray16_image(20000, format))
+
+    assert center_gray(response.content) == pytest.approx(20000 // 256, abs=3)
+
+
+def test_32_bit_integer_tiff_is_scaled_too(client):
+    output = BytesIO()
+    Image.new("I", (100, 100), 20000).save(output, format="TIFF")
+
+    response = convert(client, output.getvalue())
+
+    assert center_gray(response.content) == pytest.approx(20000 // 256, abs=3)
+
+
+@pytest.mark.parametrize(("transparent", "expected"), [(20000, 255), (20001, 78)])
+def test_16_bit_transparency_matches_the_exact_value(client, transparent, expected):
+    response = convert(client, gray16_image(20000, "PNG", transparency=transparent))
+
+    assert center_gray(response.content) == pytest.approx(expected, abs=3)

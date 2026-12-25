@@ -310,7 +310,6 @@ def test_processing_error_does_not_leak(client, documents_dir):
     assert response.json()["detail"] == "No se pudo firmar el PDF."
 
 
-
 @pytest.mark.parametrize(
     "signature",
     [solid_png(color=(0, 0, 0, 0)), solid_png(color=(255, 255, 255, 255))],
@@ -337,3 +336,16 @@ def test_signature_stays_off_pages_sharing_the_content_stream(client, as_array):
     assert b"/Signature" in first.get_contents().get_data()
     assert b"/Signature" not in second.get_contents().get_data()
     assert [page.extract_text().strip() for page in (first, second)] == ["Base", "Base"]
+
+
+def test_16_bit_gray_signature_is_not_clipped_to_white(client):
+    output = BytesIO()
+    Image.new("I;16", (100, 50), 20000).save(output, format="PNG")
+    document_id = upload(client, blank_pdf([0]))
+
+    response = sign(client, document_id, [{"page": 1, "x": 0.25, "y": 0.25, "width": 0.5, "height": 0.25}],
+                    output.getvalue())
+
+    assert response.status_code == 200
+    page = render(response.content)
+    assert page.getpixel((page.width // 2, int(page.height * 0.375))) == pytest.approx(20000 // 256, abs=3)

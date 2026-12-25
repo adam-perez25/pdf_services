@@ -12,7 +12,7 @@ from app import heavy_jobs
 from app.documents import document_gone, get_document_path, protect_from_sweeper
 from app.errors import processing_error
 from app.heavy_jobs import decoded_image_mb, job_estimate_mb
-from app.image_helpers import image_pixels
+from app.image_helpers import eight_bit_gray, image_pixels
 from app.pdf_helpers import open_pdf_reader, pdf_number, unshare_contents, visible_page_box
 from app.uploads import check_upload_sizes, clean_output_name, file_download, upload_size, write_pdf_to_file
 
@@ -68,7 +68,7 @@ def load_signature_image(file: UploadFile) -> Image.Image:
             image.verify()
         file.file.seek(0)
         with Image.open(file.file, formats=SIGNATURE_IMAGE_FORMATS) as image:
-            signature = ImageOps.exif_transpose(image).convert("RGBA")
+            signature = eight_bit_gray(ImageOps.exif_transpose(image)).convert("RGBA")
     except HTTPException:
         raise
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError, Image.DecompressionBombError,
