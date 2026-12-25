@@ -97,37 +97,42 @@ def extract_text(
 
             character_count = 0
             has_text = False
-            # pdfium is not thread-safe, so the whole extraction holds the lock.
+            # pdfium is not thread-safe, but the lock is only held for one page
+            # at a time (like PDF to images), so a long document does not stop
+            # thumbnails and the other tools.
             with PDFIUM_LOCK:
                 document = open_pdfium_checked(input_path)
-                try:
-                    page_count = len(document)
-                    if pages.strip():
-                        # Unlike PDF to images, ranges keep their order and a
-                        # repeated page is extracted again, but the list is
-                        # as long as pdf-to-images allows and the total pages
-                        # are capped (checked before expanding anything).
-                        check_page_selection_length(pages)
-                        ranges = parse_page_ranges(pages, page_count)
-                        check_page_list_total(sum(end - start + 1 for start, end in ranges), page_count)
-                        numbers = [number for start, end in ranges for number in range(start, end + 1)]
-                    else:
-                        numbers = list(range(1, page_count + 1))
+                page_count = len(document)
+            try:
+                if pages.strip():
+                    # Unlike PDF to images, ranges keep their order and a
+                    # repeated page is extracted again, but the list is
+                    # as long as pdf-to-images allows and the total pages
+                    # are capped (checked before expanding anything).
+                    check_page_selection_length(pages)
+                    ranges = parse_page_ranges(pages, page_count)
+                    check_page_list_total(sum(end - start + 1 for start, end in ranges), page_count)
+                    numbers = [number for start, end in ranges for number in range(start, end + 1)]
+                else:
+                    numbers = list(range(1, page_count + 1))
 
-                    with text_path.open("w", encoding="utf-8", newline="\n") as output:
-                        for position, number in enumerate(numbers):
-                            text = pdfium_page_text(document, number - 1).rstrip()
-                            character_count += len(text)
-                            has_text = has_text or bool(text.strip())
-                            if position:
-                                output.write("\n\f" if page_separator == "formfeed" else "\n\n")
-                            if page_separator == "header":
-                                output.write(f"--- Página {number} ---\n")
-                                if text:
-                                    output.write("\n")
-                            output.write(text)
-                        output.write("\n")
-                finally:
+                with text_path.open("w", encoding="utf-8", newline="\n") as output:
+                    for position, number in enumerate(numbers):
+                        with PDFIUM_LOCK:
+                            text = pdfium_page_text(document, number - 1)
+                        text = text.rstrip()
+                        character_count += len(text)
+                        has_text = has_text or bool(text.strip())
+                        if position:
+                            output.write("\n\f" if page_separator == "formfeed" else "\n\n")
+                        if page_separator == "header":
+                            output.write(f"--- Página {number} ---\n")
+                            if text:
+                                output.write("\n")
+                        output.write(text)
+                    output.write("\n")
+            finally:
+                with PDFIUM_LOCK:
                     document.close()
 
             if not has_text:
