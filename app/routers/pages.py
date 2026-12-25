@@ -149,6 +149,8 @@ def document_page_image(document_id: str, page: int, width: int = THUMBNAIL_WIDT
     with PDFIUM_LOCK:
         document = open_pdfium_document(path)
         try:
+            # Without this, before loading the page, filled form fields come out blank.
+            document.init_forms()
             if page < 1 or page > len(document):
                 raise HTTPException(
                     status_code=404,

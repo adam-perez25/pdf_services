@@ -196,6 +196,8 @@ def pdf_to_images(
 
             with PDFIUM_LOCK:
                 document = open_pdfium_checked(input_path)
+                # Without this, before loading any page, filled form fields come out blank.
+                document.init_forms()
                 page_count = len(document)
             try:
                 numbers = selected_page_numbers(pages, page_count)

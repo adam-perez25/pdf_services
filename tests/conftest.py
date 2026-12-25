@@ -3,7 +3,7 @@ from io import BytesIO
 from fastapi.testclient import TestClient
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject
+from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject, TextStringObject
 import pytest
 
 import app.config as config
@@ -94,6 +94,34 @@ def sideways_text_pdf() -> bytes:
     )
     stream.set_data(lines.encode("ascii"))
     page[NameObject("/Contents")] = writer._add_object(stream)
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+def filled_form_pdf() -> bytes:
+    """A one-page PDF with a filled text field whose appearance is a black box."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(200, 200)
+    appearance = DecodedStreamObject()
+    appearance.set_data(b"0 g 0 0 160 100 re f")
+    appearance.update({
+        NameObject("/Type"): NameObject("/XObject"),
+        NameObject("/Subtype"): NameObject("/Form"),
+        NameObject("/BBox"): ArrayObject(NumberObject(value) for value in (0, 0, 160, 100)),
+    })
+    field = writer._add_object(DictionaryObject({
+        NameObject("/Type"): NameObject("/Annot"),
+        NameObject("/Subtype"): NameObject("/Widget"),
+        NameObject("/FT"): NameObject("/Tx"),
+        NameObject("/T"): TextStringObject("nombre"),
+        NameObject("/V"): TextStringObject("Ana"),
+        NameObject("/F"): NumberObject(4),
+        NameObject("/Rect"): ArrayObject(NumberObject(value) for value in (20, 50, 180, 150)),
+        NameObject("/AP"): DictionaryObject({NameObject("/N"): writer._add_object(appearance)}),
+    }))
+    page[NameObject("/Annots")] = ArrayObject([field])
+    writer.root_object[NameObject("/AcroForm")] = DictionaryObject({NameObject("/Fields"): ArrayObject([field])})
     output = BytesIO()
     writer.write(output)
     return output.getvalue()
