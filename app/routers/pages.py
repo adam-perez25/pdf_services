@@ -21,6 +21,7 @@ from app.documents import (
     remove_expired_documents,
 )
 from app.errors import processing_error
+from app.form_helpers import keep_form_fields
 from app.heavy_jobs import job_estimate_mb
 from app.pdf_helpers import (
     PDFIUM_LOCK,
@@ -87,6 +88,7 @@ def build_edited_writer(reader: PdfReader, pages: str) -> PdfWriter:
         total = (page.rotation + rotation) % 360
         if total != page.get("/Rotate", 0):
             page.rotation = total
+    keep_form_fields(writer, [reader.pages[page_number - 1] for page_number, _ in layout])
     return writer
 
 
