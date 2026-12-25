@@ -10,6 +10,7 @@ import app.external_tools as external_tools
 import app.pdf_helpers as pdf_helpers
 import app.routers.sign as sign_router
 from conftest import make_pdf, make_png, shared_contents_pdf
+from pypdf.generic import RectangleObject
 
 
 def blank_pdf(rotations: list[int], width: float = 600, height: float = 800, cropbox=None) -> bytes:
@@ -371,3 +372,16 @@ def test_a_cropbox_outside_the_page_is_ignored():
     page = PdfReader(BytesIO(blank_pdf([0], cropbox=(700, 900, 800, 1000)))).pages[0]
 
     assert pdf_helpers.visible_page_box(page) == (["1", "0", "0", "1", "0", "0"], 600, 800)
+
+
+def test_signature_shows_on_a_page_that_does_not_start_at_the_origin(client):
+    writer = PdfWriter()
+    writer.add_blank_page(600, 800).mediabox = RectangleObject([300, 300, 900, 1100])
+    output = BytesIO()
+    writer.write(output)
+    document_id = upload(client, output.getvalue())
+
+    response = sign(client, document_id, [{"page": 1, "x": 0.6, "y": 0.1, "width": 0.3, "height": 0.1}])
+
+    assert response.status_code == 200
+    assert ink_box(render(response.content)) == pytest.approx((0.6, 0.1, 0.9, 0.2), abs=0.02)

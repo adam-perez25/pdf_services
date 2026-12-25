@@ -5,7 +5,7 @@ import unicodedata
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pypdf import PageObject, PdfWriter
-from pypdf.generic import DecodedStreamObject, DictionaryObject, FloatObject, NameObject
+from pypdf.generic import DecodedStreamObject, DictionaryObject, FloatObject, NameObject, RectangleObject
 
 from app import heavy_jobs
 from app.errors import processing_error
@@ -160,6 +160,9 @@ def stamp_overlay(page: PageObject, drawing: str, opacity: float = 1.0) -> PageO
     overlay = PageObject.create_blank_page(
         width=float(page.mediabox.width), height=float(page.mediabox.height)
     )
+    # merge_page clips to the overlay's box, so it has to sit where the page's
+    # does, which is not always at (0, 0).
+    overlay.mediabox = RectangleObject(page.mediabox)
     overlay[NameObject("/Resources")] = DictionaryObject({
         NameObject("/Font"): DictionaryObject({NameObject("/StampFont"): font}),
         NameObject("/ExtGState"): DictionaryObject({NameObject("/StampAlpha"): alpha}),
