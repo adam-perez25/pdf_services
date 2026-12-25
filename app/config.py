@@ -60,6 +60,17 @@ HEAVY_JOB_WAIT_SECONDS = env_int("HEAVY_JOB_WAIT_SECONDS", 300, 1, 24 * 3600)
 # the small jobs need some of them too.
 HEAVY_JOB_MAX_WAITING = env_int("HEAVY_JOB_MAX_WAITING", 10, 1, 1000)
 
+# External programs running at once, whatever the size of their files: each one
+# is a process of its own that can take hundreds of MB.
+TOOL_CONCURRENCY = {
+    "libreoffice": env_int("LIBREOFFICE_CONCURRENCY", 2, 1, 100),
+    "ocr": env_int("OCR_CONCURRENCY", 1, 1, 100),
+    "ghostscript": env_int("GHOSTSCRIPT_CONCURRENCY", 2, 1, 100),
+}
+# At most this many requests wait in line for each program; more get a 503 at
+# once. Waiting also holds a worker thread, hence the low default.
+TOOL_MAX_WAITING = env_int("TOOL_MAX_WAITING", 5, 1, 1000)
+
 # Guards for converting very long documents to images, checked before
 # rendering anything. An A4 page is about 2.2 million pixels at 150 ppp and
 # 8.7 million at 300 ppp, so the default of 10 000 megapixels allows 1000 A4

@@ -10,8 +10,10 @@ from app import config, external_tools, heavy_jobs
 router = APIRouter()
 
 
+# async: it runs on the event loop, so it answers even when every worker thread
+# is busy or waiting in line.
 @router.get("/health")
-def health():
+async def health():
     # Used by the Docker HEALTHCHECK. The service is unhealthy only if it cannot
     # store uploads; a missing LibreOffice or Ghostscript is reported but only
     # disables the Office conversions or Compress PDF.

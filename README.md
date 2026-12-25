@@ -315,6 +315,10 @@ qué variable falla.
 | `HEAVY_JOB_BUDGET_MB` | 2000 MB | 100-1000000 | Memoria estimada que pueden ocupar a la vez los trabajos grandes (ver [Memoria](#memoria-y-trabajos-grandes)). |
 | `HEAVY_JOB_WAIT_SECONDS` | 300 s | 1-86400 | Tiempo máximo que un trabajo grande espera su turno; después responde `503` con `Retry-After`. |
 | `HEAVY_JOB_MAX_WAITING` | 10 | 1-1000 | Trabajos grandes que pueden esperar turno a la vez; con tantos esperando, el siguiente recibe `503` al momento. |
+| `LIBREOFFICE_CONCURRENCY` | 2 | 1-100 | Conversiones con LibreOffice a la vez, sea cual sea el tamaño del archivo. |
+| `OCR_CONCURRENCY` | 1 | 1-100 | Trabajos de OCR a la vez. |
+| `GHOSTSCRIPT_CONCURRENCY` | 2 | 1-100 | Trabajos de Ghostscript (comprimir, PDF/A, reparar) a la vez. |
+| `TOOL_MAX_WAITING` | 5 | 1-1000 | Peticiones que pueden esperar turno para cada uno de esos programas; la siguiente recibe `503`. También esperan como máximo `HEAVY_JOB_WAIT_SECONDS`. |
 
 Cuando una conversión, compresión, OCR o **PDF a imágenes** supera su tiempo
 máximo responde `504`; se termina el proceso externo junto con todos los
@@ -343,9 +347,11 @@ tabla está en `HEAVY_JOB_ESTIMATES`) y la reserva de un presupuesto común,
 
 - Si no cabe, la petición espera su turno por orden de llegada. Un trabajo
   mayor que todo el presupuesto se ejecuta cuando no hay ningún otro.
-- Los archivos pequeños nunca esperan, sea cual sea la herramienta: si la
-  subida suma menos de 50 MB (`HEAVY_JOB_SMALL_FILES_MB`) o la estimación es
-  menor de 100 MB (`HEAVY_JOB_MIN_MB`). La excepción son las imágenes de
+- Los archivos pequeños nunca esperan por memoria, sea cual sea la herramienta:
+  basta con que la subida sume menos de 50 MB (`HEAVY_JOB_SMALL_FILES_MB`) o la
+  estimación sea menor de 100 MB (`HEAVY_JOB_MIN_MB`). Sí pueden esperar turno
+  para LibreOffice, Ghostscript o el OCR, que tienen un número fijo de plazas.
+  La excepción son las imágenes de
   **Imágenes a PDF** y **Firmar PDF**: su estimación cuenta los píxeles
   (8 bytes por píxel al decodificarlas), así que una imagen pequeña en disco
   pero enorme en píxeles espera como un trabajo grande.
