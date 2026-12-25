@@ -1,4 +1,7 @@
 import json
+from pathlib import Path
+import shutil
+import subprocess
 import zipfile
 from io import BytesIO
 
@@ -139,3 +142,37 @@ def test_no_temporary_files_are_left(client, sample_pdf, documents_dir):
     split(client, sample_pdf, mode="ranges", ranges="1-9")
 
     assert list(documents_dir.iterdir()) == []
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def range_names(*steps) -> list[list[str]]:
+    """The range name fields of the Split page after each typing step."""
+    result = subprocess.run(
+        ["node", str(ROOT / "tests" / "js" / "split_names.js"), str(ROOT / "static" / "split.js"), json.dumps(steps)],
+        capture_output=True, text=True, check=True,
+    )
+    return json.loads(result.stdout)
+
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not installed")
+
+
+@needs_node
+def test_default_range_name_follows_the_range_being_typed():
+    assert range_names(["ranges", "1"], ["ranges", "12"])[-1] == ["split-12-12"]
+
+
+@needs_node
+def test_typed_names_survive_partial_input_and_stay_with_their_range():
+    shown = range_names(
+        ["ranges", "1-3"], ["name", "portada", 0],
+        ["ranges", "1-3, 5-"],
+        ["ranges", "1-3, 5"],
+        ["ranges", "7, 1-3, 5"],
+    )
+
+    assert shown[-2] == ["portada", "split-5-5"]
+    assert shown[-1] == ["split-7-7", "portada", "split-5-5"]
+
