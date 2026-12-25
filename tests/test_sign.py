@@ -349,3 +349,25 @@ def test_16_bit_gray_signature_is_not_clipped_to_white(client):
     assert response.status_code == 200
     page = render(response.content)
     assert page.getpixel((page.width // 2, int(page.height * 0.375))) == pytest.approx(20000 // 256, abs=3)
+
+
+@pytest.mark.parametrize(
+    "cropbox",
+    [
+        (-100, -100, 700, 900),  # bigger than the page: viewers show only the page
+        (600, 800, 0, 0),  # corners written the other way round
+    ],
+)
+def test_signature_lands_where_placed_with_an_odd_cropbox(client, cropbox):
+    document_id = upload(client, blank_pdf([0], cropbox=cropbox))
+
+    response = sign(client, document_id, [{"page": 1, "x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}])
+
+    assert response.status_code == 200
+    assert ink_box(render(response.content)) == pytest.approx((0.1, 0.1, 0.4, 0.2), abs=0.02)
+
+
+def test_a_cropbox_outside_the_page_is_ignored():
+    page = PdfReader(BytesIO(blank_pdf([0], cropbox=(700, 900, 800, 1000)))).pages[0]
+
+    assert pdf_helpers.visible_page_box(page) == (["1", "0", "0", "1", "0", "0"], 600, 800)
