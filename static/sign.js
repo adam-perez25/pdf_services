@@ -97,6 +97,8 @@ async function loadFile(file) {
         showPage(1);
         setStatus("", false);
     } catch (error) {
+        // The user may have picked another file while this one was uploading.
+        if (selectedFile !== file) return;
         selectedFile = null;
         signFileName.textContent = "o arrástralo aquí";
         renderEditor();
