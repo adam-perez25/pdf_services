@@ -8,16 +8,19 @@ same thing. Text that does not fit is an error, never silently cut off.
 import math
 
 from pypdf import PageObject, PdfWriter
+from pypdf.filters import decode_stream_data
 from pypdf.generic import (
     ArrayObject,
     ContentStream,
     DecodedStreamObject,
     DictionaryObject,
+    EncodedStreamObject,
     FloatObject,
     NameObject,
     StreamObject,
 )
 
+from app import cancellation
 from app.helvetica import HELVETICA_CAP_HEIGHT, HELVETICA_DESCENDER, helvetica_width
 from app.pdf_helpers import pdf_number
 
@@ -28,10 +31,28 @@ LINE_HEIGHT = 1.15
 TEXT_HEIGHT = HELVETICA_CAP_HEIGHT + HELVETICA_DESCENDER
 # Widget flags that keep it off the screen: Hidden and NoView.
 HIDDEN_FLAGS = 2 | 32
+MAX_NUMBERS = 16  # a rectangle, matrix or color needs at most 6
+# Limits on the page content that flattening reads to balance q and Q: the
+# decoded bytes of the distinct streams, and the parts of /Contents arrays
+# added up over all pages.
+MAX_FLATTEN_CONTENT_BYTES = 10_000_000
+MAX_FLATTEN_CONTENT_PARTS = 100_000
 
 
 class DoesNotFit(Exception):
     """The value cannot be drawn inside its widget at a readable size."""
+
+
+class PageContentTooLarge(Exception):
+    """The pages to flatten hold more content than is reasonable to read."""
+
+
+def stream_data(stream: StreamObject) -> bytes:
+    """The decoded bytes of a stream. Unlike stream.get_data(), they are not
+    kept in the stream, so many streams do not add up in memory."""
+    if isinstance(stream, EncodedStreamObject) and stream.decoded_self is None:
+        return decode_stream_data(stream)
+    return stream.get_data()
 
 
 def get(dictionary: DictionaryObject, key: str, default=None):
@@ -40,7 +61,10 @@ def get(dictionary: DictionaryObject, key: str, default=None):
 
 
 def _numbers(value) -> list[float]:
-    numbers = [float(item.get_object()) for item in (value.get_object() if value is not None else [])]
+    items = value.get_object() if value is not None else []
+    if len(items) > MAX_NUMBERS:
+        raise ValueError("Too many numbers in a form widget")
+    numbers = [float(item.get_object()) for item in items]
     if not all(math.isfinite(number) for number in numbers):
         raise ValueError("Non-finite number in a form widget")
     return numbers
@@ -190,16 +214,25 @@ class AppearanceFactory:
     def multiline(self, box: Box, text: str, size: float, color: str, quadding: int):
         pad = box.border + 2
         room = box.width - 2 * pad
-        current = size or AUTO_FONT_SIZE
-        while True:
-            if current < MIN_FONT_SIZE:
-                if not text:
-                    return self._text_block(box, [], MIN_FONT_SIZE, color)
-                raise DoesNotFit
-            lines = wrap(text, current, room)
-            if lines is not None and len(lines) * current * LINE_HEIGHT <= box.height - 2 * box.border:
-                break
-            current -= 0.5
+        start = size or AUTO_FONT_SIZE
+        height = box.height - 2 * box.border
+        # The sizes tried are start, start - 0.5, ...: binary search for the
+        # first that fits, skipping those where not even one line would.
+        low = max(math.ceil((start - height / LINE_HEIGHT) * 2), 0)
+        high = math.floor((start - MIN_FONT_SIZE) * 2)
+        lines, current = None, MIN_FONT_SIZE
+        while low <= high:
+            middle = (low + high) // 2
+            candidate = start - middle / 2
+            wrapped = wrap(text, candidate, room)
+            if wrapped is not None and len(wrapped) * candidate * LINE_HEIGHT <= height:
+                lines, current, high = wrapped, candidate, middle - 1
+            else:
+                low = middle + 1
+        if lines is None:
+            if not text:
+                return self._text_block(box, [], MIN_FONT_SIZE, color)
+            raise DoesNotFit
         runs = []
         baseline = box.height - box.border - current
         for line in lines:
@@ -300,7 +333,61 @@ def wrap(text: str, size: float, room: float) -> list[str] | None:
     return lines
 
 
-def flatten_page(writer: PdfWriter, page: PageObject, default_font_resources=None) -> None:
+class ContentScan:
+    """How page content leaves the q/Q stack, reading each stream only once
+    however many pages share it, within the limits above."""
+
+    def __init__(self, writer: PdfWriter):
+        self.writer = writer
+        self.streams: dict[tuple, tuple[int, int]] = {}
+        self.bytes = 0
+        self.parts = 0
+
+    def balance(self, items: list) -> tuple[int, int]:
+        """(Q operators without a q, q operators left open) of the streams in a row."""
+        self.parts += len(items)
+        if self.parts > MAX_FLATTEN_CONTENT_PARTS:
+            raise PageContentTooLarge
+        missing = depth = 0
+        for item in items:
+            stream = item.get_object()
+            if not isinstance(stream, StreamObject):
+                continue
+            pops, pushes = self._stream_balance(stream)
+            missing += max(pops - depth, 0)
+            depth = max(depth - pops, 0) + pushes
+        return missing, depth
+
+    def _stream_balance(self, stream: StreamObject) -> tuple[int, int]:
+        # Keyed by the stored bytes, not the object: cloning a PDF copies a stream
+        # once for each /Contents array that holds it.
+        if isinstance(stream, EncodedStreamObject):
+            key = (stream._data, str(stream.get("/Filter")), str(stream.get("/DecodeParms")))
+        else:
+            key = (stream.get_data(), None, None)
+        result = self.streams.get(key)
+        if result is None:
+            cancellation.raise_if_cancelled()
+            data = stream_data(stream)
+            self.bytes += len(data)
+            if self.bytes > MAX_FLATTEN_CONTENT_BYTES:
+                raise PageContentTooLarge
+            content = ContentStream(None, self.writer)
+            content.set_data(data)
+            missing = depth = 0
+            for _, operator in content.operations:
+                if operator == b"q":
+                    depth += 1
+                elif operator == b"Q":
+                    if depth:
+                        depth -= 1
+                    else:
+                        missing += 1
+            result = self.streams[key] = (missing, depth)
+        return result
+
+
+def flatten_page(writer: PdfWriter, page: PageObject, scan: ContentScan, default_font_resources=None) -> None:
     """Draw the visible widgets of a page into its content and remove them."""
     annotations = get(page, "/Annots")
     if annotations is None:
@@ -315,7 +402,7 @@ def flatten_page(writer: PdfWriter, page: PageObject, default_font_resources=Non
         if drawing:
             drawings.append(drawing)
     if drawings:
-        _draw_on_page(writer, page, drawings)
+        _draw_on_page(writer, page, drawings, scan)
     if kept:
         page[NameObject("/Annots")] = kept
     else:
@@ -373,7 +460,7 @@ def _inherited(page: DictionaryObject, key: str):
     return None
 
 
-def _draw_on_page(writer: PdfWriter, page: PageObject, drawings: list) -> None:
+def _draw_on_page(writer: PdfWriter, page: PageObject, drawings: list, scan: ContentScan) -> None:
     # Resources may be shared by several pages, so this page gets its own copy.
     resources = DictionaryObject(_dictionary(_inherited(page, "/Resources")))
     xobjects = DictionaryObject(_dictionary(get(resources, "/XObject")))
@@ -392,18 +479,16 @@ def _draw_on_page(writer: PdfWriter, page: PageObject, drawings: list) -> None:
 
     # The page's own content is wrapped in q ... Q so whatever state it leaves
     # behind does not move or clip the fields. It is not rewritten.
-    items, unclosed = [], 0
+    # A Q without its q would pop that wrapper, so one more q is added for each.
+    items = []
     if "/Contents" in page:
         raw = page.raw_get("/Contents")
         resolved = raw.get_object()
-        items = list(resolved) if isinstance(resolved, ArrayObject) else [raw]
-        if isinstance(resolved, (ArrayObject, StreamObject)):
-            for _, operator in ContentStream(resolved, writer).operations:
-                if operator == b"q":
-                    unclosed += 1
-                elif operator == b"Q" and unclosed:
-                    unclosed -= 1
-        else:
-            items = []
+        if isinstance(resolved, ArrayObject):
+            items = resolved
+        elif isinstance(resolved, StreamObject):
+            items = [raw]
+    missing, unclosed = scan.balance(items)
+    head = "q\n" * (missing + 1)
     tail = "\n" + "Q\n" * (unclosed + 1) + "\n".join(operators) + "\n"
-    page[NameObject("/Contents")] = ArrayObject([_stream(writer, "q\n"), *items, _stream(writer, tail)])
+    page[NameObject("/Contents")] = ArrayObject([_stream(writer, head), *items, _stream(writer, tail)])

@@ -1,7 +1,9 @@
 """Fill and flatten AcroForm fields (/api/fill-forms)."""
+from contextlib import contextmanager
 from io import BytesIO
 import json
 
+import pypdf.filters
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (
     ArrayObject,
@@ -15,7 +17,7 @@ from pypdf.generic import (
 import pypdfium2
 import pytest
 
-from app import cancellation
+from app import cancellation, form_appearance, heavy_jobs
 from app.pdf_helpers import PDFIUM_LOCK
 import app.routers.fill_forms as fill_router
 
@@ -417,7 +419,7 @@ def test_cancelled_job_leaves_nothing(client, documents_dir, monkeypatch):
 
     def cancel_while_drawing(*args):
         cancellation.cancel_job("a" * 32)
-        draw_text(*args)
+        return draw_text(*args)
 
     monkeypatch.setattr(fill_router, "draw_text", cancel_while_drawing)
     response = fill(client, sample_form(), {"nombre": "Ana"}, headers={"X-Job-Id": "a" * 32})
@@ -430,3 +432,283 @@ def test_page(client):
     assert "/static/fill-forms.js" in html and 'id="fill-fields"' in html
     script = client.get("/static/fill-forms.js").text
     assert "innerHTML" not in script
+
+
+# Hostile files: memory, CPU time and the job limiter.
+
+MB = 1024 * 1024
+
+
+def compressed(form, content: bytes):
+    stream = DecodedStreamObject()
+    stream.set_data(content)
+    return form.writer._add_object(stream.flate_encode())
+
+
+@pytest.mark.parametrize("key", ["V", "TU", "Opt"])
+def test_compressed_stream_values_have_a_total_budget(client, key):
+    form = FormBuilder()
+    for index in range(5):
+        value = compressed(form, b"x" * (3 * MB) + str(index).encode())
+        if key == "Opt":
+            form.field(f"c{index}", "/Ch", (20, 20 + 30 * index, 200, 40 + 30 * index), flags=COMBO,
+                       Opt=ArrayObject([value]))
+        else:
+            form.field(f"a{index}", "/Tx", (20, 20 + 30 * index, 200, 40 + 30 * index), **{key: value})
+    content = form.save()
+    for response in (read(client, content), fill(client, content, {})):
+        assert response.status_code == 400 and response.json()["detail"] == fill_router.TOO_COMPLEX_MESSAGE
+
+
+def test_default_appearance_streams_count_towards_the_budget(client):
+    form = FormBuilder()
+    values = {}
+    for index in range(5):
+        form.field(f"a{index}", "/Tx", (20, 20 + 30 * index, 200, 40 + 30 * index),
+                   DA=compressed(form, b"/Helv 10 Tf 0 g" + b" " * (3 * MB) + str(index).encode()))
+        values[f"a{index}"] = "x"
+    response = fill(client, form.save(), values)
+    assert response.status_code == 400 and response.json()["detail"] == fill_router.TOO_COMPLEX_MESSAGE
+
+
+def test_a_shared_value_stream_is_decoded_once_and_not_kept(client, monkeypatch):
+    form = FormBuilder()
+    value = compressed(form, b"compartido")
+    for index in range(20):
+        form.field(f"a{index}", "/Tx", (20, 10 + 15 * index, 200, 22 + 15 * index), V=value)
+    content = form.save()
+    decoded = []
+    original = pypdf.filters.decode_stream_data
+
+    def counting(stream):
+        decoded.append(stream)
+        return original(stream)
+
+    monkeypatch.setattr(pypdf.filters, "decode_stream_data", counting)
+    monkeypatch.setattr(form_appearance, "decode_stream_data", counting, raising=False)
+    response = read(client, content)
+    assert [field["value"] for field in response.json()["fields"]] == ["compartido"] * 20
+    assert len(decoded) == 1 and decoded[0].decoded_self is None
+
+
+@pytest.mark.parametrize("path", ["read", "fill"])
+def test_forms_are_parsed_under_the_job_limiter(client, monkeypatch, path):
+    holding, seen = [], []
+    parse_form = fill_router.parse_form
+
+    @contextmanager
+    def recording(megabytes, uploads=()):
+        holding.append(megabytes)
+        try:
+            yield
+        finally:
+            holding.pop()
+
+    def watched(document):
+        seen.append(list(holding))
+        return parse_form(document)
+
+    monkeypatch.setattr(heavy_jobs, "heavy_job", recording)
+    monkeypatch.setattr(fill_router, "parse_form", watched)
+    response = read(client, sample_form()) if path == "read" else fill(client, sample_form(), {"nombre": "Ana"})
+    assert response.status_code == 200, response.text
+    assert seen and all(held and held[0] >= heavy_jobs.HEAVY_JOB_MIN_MB for held in seen)
+
+
+def pages_sharing_content(pages: int, content: bytes, as_array=False) -> bytes:
+    form = FormBuilder()
+    stream = compressed(form, content)
+    for index in range(pages):
+        if index:
+            form.page = form.writer.add_blank_page(300, 400)
+            form.annots = ArrayObject()
+            form.page[name("/Annots")] = form.annots
+        form.page[name("/Contents")] = ArrayObject([stream]) if as_array else stream
+        form.field(f"a{index}", "/Tx", (20, 300, 280, 320), V=TextStringObject("v"))
+    return form.save()
+
+
+@pytest.mark.parametrize("as_array", [False, True])
+def test_flatten_parses_a_shared_content_stream_once(client, monkeypatch, as_array):
+    parsed = []
+
+    class Counting(form_appearance.ContentStream):
+        def __init__(self, *args):
+            parsed.append(1)
+            super().__init__(*args)
+
+    monkeypatch.setattr(form_appearance, "ContentStream", Counting)
+    response = fill(client, pages_sharing_content(30, b"q Q", as_array), {}, flatten=True)
+    assert response.status_code == 200, response.text
+    assert len(parsed) == 1
+
+
+def test_flatten_limits_the_page_content_it_parses(client, monkeypatch):
+    monkeypatch.setattr(form_appearance, "MAX_FLATTEN_CONTENT_BYTES", 100, raising=False)
+    response = fill(client, pages_sharing_content(2, b"q Q " * 100), {}, flatten=True)
+    assert response.status_code == 400 and "demasiado" in response.json()["detail"]
+
+
+def test_flatten_is_not_shifted_by_an_unmatched_restore(client):
+    boxes = []
+    for content in (b"", b"Q Q 1 0 0 1 100 -100 cm q"):
+        form = FormBuilder()
+        stream = DecodedStreamObject()
+        stream.set_data(content)
+        form.page[name("/Contents")] = form.writer._add_object(stream)
+        form.field("a", "/Tx", (20, 300, 100, 320), V=TextStringObject("Hola"))
+        response = fill(client, form.save(), {"a": "Adios"}, flatten=True)
+        assert response.status_code == 200, response.text
+        boxes.append(ink_box(response.content, forms=False))
+    assert boxes[0] == boxes[1]
+
+
+@pytest.mark.parametrize("flatten", [False, True])
+@pytest.mark.parametrize("value, extra", [
+    ("漢字", {"Ff": NumberObject(READ_ONLY)}),
+    ("largo " * 40, {}),  # does not fit in its box
+    ("x " * 6000, {"Ff": NumberObject(MULTILINE)}),  # longer than can be edited here
+])
+def test_untouched_fields_that_cannot_be_redrawn_keep_their_appearance(client, flatten, value, extra):
+    form = FormBuilder()
+    form.form[name("/NeedAppearances")] = BooleanObject(True)
+    appearance = form.stream()
+    reference = form.field("viejo", "/Tx", (20, 300, 80, 320), V=TextStringObject(value),
+                           AP=DictionaryObject({name("/N"): appearance}))
+    reference.get_object().update({name("/" + key): item for key, item in extra.items()})
+    form.field("otro", "/Tx", (20, 260, 280, 280))
+    response = fill(client, form.save(), {"otro": "nuevo"}, flatten=flatten)
+    reader = reader_of(response)
+    if flatten:
+        assert "nuevo" in text_of(response.content)
+    else:
+        assert reader.trailer["/Root"]["/AcroForm"]["/NeedAppearances"] == True
+        kept = widgets(reader)[0]["/AP"]["/N"].get_object()
+        assert kept.get_data() == b"0 g 0 0 5 5 re f"
+
+
+def test_need_appearances_is_cleared_when_everything_was_drawn(client):
+    form = FormBuilder()
+    form.form[name("/NeedAppearances")] = BooleanObject(True)
+    form.field("a", "/Tx", (20, 300, 280, 320), V=TextStringObject("Guardado"))
+    reader = reader_of(fill(client, form.save(), {}))
+    assert "/NeedAppearances" not in reader.trailer["/Root"]["/AcroForm"]
+
+
+def test_array_values_are_not_turned_into_text(client):
+    form = FormBuilder()
+    form.field("a", "/Tx", (20, 300, 280, 320), V=ArrayObject([TextStringObject("uno")] * 50))
+    assert read(client, form.save()).json()["fields"][0]["value"] == ""
+
+
+def test_a_value_array_shared_by_many_fields_counts_towards_the_limits(client, monkeypatch):
+    monkeypatch.setattr(fill_router, "MAX_TOTAL_OPTIONS", 100)
+    form = FormBuilder()
+    values = form.writer._add_object(ArrayObject([TextStringObject("uno")] * 60))
+    for index in range(3):
+        form.field(f"a{index}", "/Ch", (20, 20 + 30 * index, 200, 40 + 30 * index), flags=MULTISELECT, V=values)
+    response = read(client, form.save())
+    assert response.status_code == 400 and "demasiado" in response.json()["detail"]
+
+
+def test_huge_shared_objects_are_refused_or_cut_before_converting(client, monkeypatch):
+    seen = []
+    parse = fill_router.parse_default_appearance
+
+    def spy(da):
+        seen.append(len(da))
+        return parse(da)
+
+    monkeypatch.setattr(fill_router, "parse_default_appearance", spy)
+    form = FormBuilder()
+    form.field("a", "/Tx", (20, 300, 280, 320), DA=TextStringObject("/Helv 10 Tf 0 g " * 100_000))
+    assert fill(client, form.save(), {"a": "x"}).status_code == 200
+    assert seen and max(seen) <= fill_router.MAX_TEXT_LENGTH
+
+    form = FormBuilder()
+    form.field("a", "/Tx", (20, 300, 280, 320), MK=DictionaryObject({name("/BG"): numbers(*[0] * 1000)}))
+    assert fill(client, form.save(), {"a": "x"}).status_code == 400
+
+    monkeypatch.setattr(fill_router, "MAX_OPTIONS", 5)
+    form = FormBuilder()
+    states = DictionaryObject({name(f"/e{index}"): form.stream() for index in range(50)})
+    form.field("b", "/Btn", (20, 300, 40, 320), AP=DictionaryObject({name("/N"): states}))
+    response = read(client, form.save())
+    assert response.status_code == 400 and "demasiado" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("function, path", [("on_states", "read"), ("on_states", "fill"), ("Box", "fill")])
+def test_cancelling_stops_inside_the_widget_loops(client, monkeypatch, function, path):
+    form = FormBuilder()
+    if function == "on_states":
+        form.button_group("talla", [str(index) for index in range(8)], RADIO, 170)
+    else:
+        parent = form.writer._add_object(DictionaryObject({name("/T"): TextStringObject("a"), name("/FT"): name("/Tx")}))
+        for index in range(8):
+            form.widget((20, 20 + 30 * index, 200, 40 + 30 * index), parent=parent)
+    content = form.save()
+    calls = []
+    original = getattr(fill_router, function)
+
+    def cancel_on_first(*args):
+        calls.append(1)
+        cancellation.cancel_job("b" * 32)
+        return original(*args)
+
+    monkeypatch.setattr(fill_router, function, cancel_on_first)
+    headers = {"X-Job-Id": "b" * 32}
+    if path == "read":
+        response = client.post("/api/fill-forms/read", files={"file": ("f.pdf", content, "application/pdf")}, headers=headers)
+    else:
+        response = fill(client, content, {} if function == "on_states" else {"a": "x"}, headers=headers)
+    assert response.status_code == 499
+    assert len(calls) == 1
+
+
+def test_multiline_size_search_takes_few_steps(client, monkeypatch):
+    tried = []
+    wrap = form_appearance.wrap
+
+    def counting(text, size, room):
+        tried.append(size)
+        return wrap(text, size, room)
+
+    monkeypatch.setattr(form_appearance, "wrap", counting)
+    form = FormBuilder()
+    form.field("a", "/Tx", (20, 20, 280, 380), flags=MULTILINE, DA=TextStringObject("/Helv 500 Tf 0 g"))
+    response = fill(client, form.save(), {"a": "palabra " * 100})
+    assert response.status_code == 200, response.text
+    assert len(tried) <= 12
+
+    def fits(size):
+        return len(wrap("palabra " * 100, size, 256)) * size * 1.15 <= 360
+
+    # The size chosen is still the largest half step that fits.
+    chosen = max(size for size in tried if fits(size))
+    assert not fits(chosen + 0.5)
+
+
+@pytest.mark.parametrize("flatten", [False, True])
+def test_unchanged_buttons_show_their_value(client, flatten):
+    form = FormBuilder()
+    form.form[name("/NeedAppearances")] = BooleanObject(True)
+    reference = form.button_group("talla", ["S", "M"], RADIO, 170)
+    reference.get_object()[name("/V")] = name("/M")
+    response = fill(client, form.save(), {}, flatten=flatten)
+    reader = reader_of(response)
+    if flatten:
+        drawn = reader.pages[0].get_contents().get_data()
+        xobjects = reader.pages[0]["/Resources"]["/XObject"]
+        used = [xobjects[key].get_data() for key in xobjects if f"{key} Do".encode() in drawn]
+        assert used == [b"", b"0 g 0 0 5 5 re f"]
+    else:
+        assert [widget["/AS"] for widget in widgets(reader)] == ["/Off", "/M"]
+
+
+def test_a_button_without_a_value_keeps_its_state(client):
+    form = FormBuilder()
+    form.form[name("/NeedAppearances")] = BooleanObject(True)
+    appearance = DictionaryObject({name("/Yes"): form.stream(), name("/Off"): form.stream(b"")})
+    form.field("a", "/Btn", (20, 300, 40, 320), AS=name("/Yes"), AP=DictionaryObject({name("/N"): appearance}))
+    reader = reader_of(fill(client, form.save(), {}))
+    assert widgets(reader)[0]["/AS"] == "/Yes"

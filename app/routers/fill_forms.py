@@ -26,10 +26,13 @@ from app.errors import processing_error
 from app.form_appearance import (
     AppearanceFactory,
     Box,
+    ContentScan,
     DoesNotFit,
+    PageContentTooLarge,
     flatten_page,
     get,
     parse_default_appearance,
+    stream_data,
 )
 from app.heavy_jobs import job_estimate_mb
 from app.pdf_helpers import open_pdf_reader, parse_user_json
@@ -56,6 +59,12 @@ MAX_TOTAL_OPTIONS = 20_000
 MAX_TEXT_LENGTH = 10_000
 # Characters drawn in one request (a value repeated on many widgets counts each time).
 MAX_DRAWN_CHARACTERS = 500_000
+# Decoded bytes of the values, labels, options and /DA stored as streams: a few
+# compressed KB can expand to gigabytes.
+MAX_STREAM_BYTES = 10_000_000
+# Parsing a small file can still take a lot of memory, so every form job
+# reserves at least this much in the heavy-job limiter.
+FORM_JOB_MIN_MB = 200
 
 # Field flags (/Ff).
 READ_ONLY = 1
@@ -84,6 +93,37 @@ def bad_request(detail: str) -> HTTPException:
     return HTTPException(status_code=400, detail=detail)
 
 
+class PdfText:
+    """Field values and options as text. Long values may be stored as streams:
+    each is decoded once, and they share one budget per parse."""
+
+    def __init__(self):
+        self.streams: dict[int, str] = {}
+        self.decoded = 0
+
+    def __call__(self, value, limit: int = 2 * MAX_TEXT_LENGTH + 2) -> str:
+        """At most `limit` characters; longer objects are cut before converting."""
+        if value is None:
+            return ""
+        value = value.get_object()
+        if isinstance(value, StreamObject):
+            text = self.streams.get(id(value))
+            if text is None:
+                data = stream_data(value)
+                self.decoded += len(data)
+                if self.decoded > MAX_STREAM_BYTES:
+                    raise bad_request(TOO_COMPLEX_MESSAGE)
+                text = self.streams[id(value)] = data[:2 * MAX_TEXT_LENGTH + 2].decode("latin-1")
+            return text[:limit]
+        if isinstance(value, bytes):
+            return value[:limit].decode("latin-1")
+        if isinstance(value, str):
+            return value[:limit]
+        if isinstance(value, (ArrayObject, DictionaryObject)):
+            return ""
+        return str(value)[:limit]
+
+
 @dataclass
 class FormField:
     name: str
@@ -95,6 +135,8 @@ class FormField:
     # (export value, label shown to the user)
     options: list[tuple[str, str]] = dataclass_field(default_factory=list)
     value: object = ""
+    # The stored value is longer than what is kept in `value`.
+    truncated: bool = False
     read_only: bool = False
     # The field dictionaries that hold the value, and (widget, its /Parent chain).
     nodes: dict = dataclass_field(default_factory=dict)
@@ -105,6 +147,7 @@ class FormField:
 class ParsedForm:
     form: DictionaryObject
     fields: dict[str, FormField]
+    text: PdfText
     signed: bool = False
 
 
@@ -113,18 +156,6 @@ def inherited(chain: list, key: str, default=None):
         if key in node:
             return node[key]
     return default
-
-
-def pdf_text(value) -> str:
-    """A field value or option as text; long values may be stored as streams."""
-    if value is None:
-        return ""
-    value = value.get_object()
-    if isinstance(value, StreamObject):
-        return value.get_data()[:MAX_TEXT_LENGTH * 2 + 2].decode("latin-1")
-    if isinstance(value, bytes):
-        return value.decode("latin-1")
-    return str(value)
 
 
 def field_chain(widget: DictionaryObject) -> list[DictionaryObject]:
@@ -144,6 +175,8 @@ def on_states(widget: DictionaryObject) -> list[str]:
     normal = get(appearance, "/N") if isinstance(appearance, DictionaryObject) else None
     if not isinstance(normal, DictionaryObject) or isinstance(normal, StreamObject):
         return []
+    if len(normal) > MAX_OPTIONS + 1:  # one more for /Off
+        raise bad_request(TOO_COMPLEX_MESSAGE)
     return [str(key)[1:] for key in normal if str(key) != "/Off"]
 
 
@@ -158,7 +191,7 @@ def kid_index(node: DictionaryObject, widget: DictionaryObject) -> int | None:
     return None
 
 
-def choice_options(chain: list) -> list[tuple[str, str]]:
+def choice_options(chain: list, text: PdfText) -> list[tuple[str, str]]:
     raw = inherited(chain, "/Opt")
     if not isinstance(raw, ArrayObject):
         return []
@@ -168,10 +201,10 @@ def choice_options(chain: list) -> list[tuple[str, str]]:
     for item in raw:
         item = item.get_object()
         if isinstance(item, ArrayObject) and len(item) >= 2:
-            export, label = pdf_text(item[0]), pdf_text(item[1])
+            export, label = text(item[0], MAX_NAME_LENGTH), text(item[1], MAX_NAME_LENGTH)
         else:
-            export = label = pdf_text(item)
-        options.append((export[:MAX_NAME_LENGTH], label[:MAX_NAME_LENGTH]))
+            export = label = text(item, MAX_NAME_LENGTH)
+        options.append((export, label))
     return options
 
 
@@ -182,6 +215,7 @@ def parse_form(document) -> ParsedForm:
     if not isinstance(form, DictionaryObject):
         raise bad_request(NO_FORM_MESSAGE)
     fields: dict[str, FormField] = {}
+    text = PdfText()
     signed = False
     annotation_count = widget_count = option_count = 0
     for page_index, page in enumerate(document.pages):
@@ -193,6 +227,7 @@ def parse_form(document) -> ParsedForm:
         if annotation_count > MAX_ANNOTATIONS:
             raise bad_request(TOO_COMPLEX_MESSAGE)
         for reference in annotations:
+            cancellation.raise_if_cancelled()
             widget = reference.get_object()
             if not isinstance(widget, DictionaryObject) or get(widget, "/Subtype") != "/Widget":
                 continue
@@ -208,49 +243,54 @@ def parse_form(document) -> ParsedForm:
             flags = int(inherited(chain, "/Ff", 0))
             if not named or field_type not in ("/Tx", "/Btn", "/Ch") or (field_type == "/Btn" and flags & PUSHBUTTON):
                 continue
-            name = ".".join(pdf_text(node["/T"])[:MAX_NAME_LENGTH + 1] for node in reversed(named))
+            name = ".".join(text(node["/T"], MAX_NAME_LENGTH + 1) for node in reversed(named))
             if len(name) > MAX_NAME_LENGTH:
                 raise bad_request(TOO_COMPLEX_MESSAGE)
             field = fields.get(name)
             if field is None:
-                label = pdf_text(inherited(chain, "/TU")).strip() or name
+                label = text(inherited(chain, "/TU")).strip() or name
                 field = FormField(name, label[:MAX_NAME_LENGTH], "text", flags, page_index + 1)
                 field.read_only = bool(flags & READ_ONLY)
-                _describe(field, field_type, chain)
+                _describe(field, field_type, chain, text)
                 option_count += len(field.options)
+                if isinstance(field.value, list):
+                    option_count += len(field.value)
                 fields[name] = field
             node = named[0]
             field.nodes[id(node)] = node
             field.widgets.append((widget, chain))
             if field.kind in ("checkbox", "radio"):
-                _add_button_widget(field, widget, chain, node)
+                _add_button_widget(field, widget, chain, node, text)
                 option_count += 1
             if option_count > MAX_TOTAL_OPTIONS or len(field.options) > MAX_OPTIONS:
                 raise bad_request(TOO_COMPLEX_MESSAGE)
     for field in fields.values():
         if field.kind in ("checkbox", "radio"):
             _finish_button(field)
-    return ParsedForm(form, fields, signed)
+    return ParsedForm(form, fields, text, signed)
 
 
-def _describe(field: FormField, field_type: str, chain: list) -> None:
+def _describe(field: FormField, field_type: str, chain: list, text: PdfText) -> None:
     raw = inherited(chain, "/V")
     if field_type == "/Tx":
         field.kind = "multiline" if field.flags & MULTILINE else "text"
-        value = pdf_text(raw).replace("\r\n", "\n").replace("\r", "\n")
+        value = text(raw).replace("\r\n", "\n").replace("\r", "\n")
         max_length = inherited(chain, "/MaxLen")
         if isinstance(max_length, NumberObject) and max_length > 0:
             field.max_length = int(max_length)
         # File pickers and huge values cannot be edited here.
-        if field.flags & FILE_SELECT or len(value) > MAX_TEXT_LENGTH:
+        field.truncated = len(value) > MAX_TEXT_LENGTH
+        if field.flags & FILE_SELECT or field.truncated:
             field.read_only = True
         field.value = value[:MAX_TEXT_LENGTH]
     elif field_type == "/Ch":
         field.kind = "choice"
-        field.options = choice_options(chain)
+        field.options = choice_options(chain, text)
         values = raw.get_object() if raw is not None else None
-        values = list(values) if isinstance(values, ArrayObject) else [] if values is None else [values]
-        values = [pdf_text(value)[:MAX_NAME_LENGTH] for value in values[:MAX_OPTIONS]]
+        values = values[:MAX_OPTIONS + 1] if isinstance(values, ArrayObject) else [] if values is None else [values]
+        values = [text(value, MAX_NAME_LENGTH + 1) for value in values]
+        field.truncated = len(values) > MAX_OPTIONS or any(len(value) > MAX_NAME_LENGTH for value in values)
+        values = [value[:MAX_NAME_LENGTH] for value in values[:MAX_OPTIONS]]
         if field.flags & MULTISELECT and not field.flags & COMBO:
             field.value = values
         else:
@@ -261,7 +301,9 @@ def _describe(field: FormField, field_type: str, chain: list) -> None:
         field.value = state[1:] if state not in ("", "/Off") else ""
 
 
-def _add_button_widget(field: FormField, widget: DictionaryObject, chain: list, node: DictionaryObject) -> None:
+def _add_button_widget(
+    field: FormField, widget: DictionaryObject, chain: list, node: DictionaryObject, text: PdfText
+) -> None:
     states = on_states(widget)
     if not states:
         # No appearance to say what "on" is called: one is drawn when filling.
@@ -274,7 +316,7 @@ def _add_button_widget(field: FormField, widget: DictionaryObject, chain: list, 
             continue
         label = state
         if isinstance(labels, ArrayObject) and index is not None and index < len(labels):
-            label = pdf_text(labels[index])
+            label = text(labels[index], MAX_NAME_LENGTH)
         field.options.append((state[:MAX_NAME_LENGTH], label[:MAX_NAME_LENGTH]))
 
 
@@ -286,10 +328,20 @@ def _finish_button(field: FormField) -> None:
         field.value = bool(field.value)
 
 
-def read_form(file: UploadFile) -> tuple[PdfReader, ParsedForm, bool]:
+def check_form_upload(file: UploadFile) -> None:
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise bad_request("El archivo debe ser un PDF.")
     check_upload_sizes([file])
+
+
+def form_job(file: UploadFile):
+    """The share of the memory budget a form request holds while it works."""
+    return heavy_jobs.heavy_job(
+        job_estimate_mb("fill-forms", upload_size(file), minimum_mb=FORM_JOB_MIN_MB), [file]
+    )
+
+
+def read_form(file: UploadFile) -> tuple[PdfReader, ParsedForm, bool]:
     try:
         reader = open_pdf_reader(file.file)
         root = reader.trailer["/Root"]
@@ -420,9 +472,11 @@ def set_value(field: FormField, value) -> None:
 
 
 def draw_button(factory: AppearanceFactory, field: FormField, redraw: bool) -> None:
-    """Set each widget's state, drawing the ones that bring no appearance."""
+    """Set each widget's state, drawing the ones that bring no appearance. With
+    redraw, a state already set is replaced by the one the value says."""
     selected = button_state(field)
     for index, (widget, chain) in enumerate(field.widgets):
+        cancellation.raise_if_cancelled()
         states = on_states(widget)
         if not states:
             state = "Yes" if field.kind == "checkbox" else str(index)
@@ -439,8 +493,13 @@ def draw_button(factory: AppearanceFactory, field: FormField, redraw: bool) -> N
         widget[NameObject("/AS")] = NameObject("/" + current)
 
 
-def draw_text(factory: AppearanceFactory, field: FormField, form: DictionaryObject, budget: list[int]) -> None:
-    """New appearances for a text or choice field, from its current value."""
+def draw_text(
+    factory: AppearanceFactory, field: FormField, parsed: ParsedForm, budget: list[int], keep_on_failure: bool
+) -> bool:
+    """New appearances for a text or choice field, from its current value.
+
+    With keep_on_failure (a field the user did not change), a widget that cannot
+    be drawn keeps the appearance it has, and the result is False."""
     labels = dict(field.options)
     if field.kind == "choice" and not field.flags & COMBO:
         chosen = field.value if isinstance(field.value, list) else [field.value] if field.value else []
@@ -449,22 +508,29 @@ def draw_text(factory: AppearanceFactory, field: FormField, form: DictionaryObje
         selected = sorted({exports.index(item) for item in chosen if item in exports})
         characters = sum(map(len, shown))
     else:
-        text = labels.get(field.value, field.value) if field.kind == "choice" else field.value
-        shown = [text]
-        characters = len(text)
-    for text in shown:
-        check_drawable(text, field.label)
+        value = labels.get(field.value, field.value) if field.kind == "choice" else field.value
+        shown = [value]
+        characters = len(value)
+    try:
+        for item in shown:
+            check_drawable(item, field.label)
+    except HTTPException:
+        if keep_on_failure:
+            return False
+        raise
+    drawn = True
     for widget, chain in field.widgets:
         cancellation.raise_if_cancelled()
-        budget[0] -= characters + 1
-        if budget[0] < 0:
-            raise bad_request("Hay demasiado texto que escribir en este formulario.")
-        size, color = parse_default_appearance(pdf_text(inherited(chain, "/DA", get(form, "/DA"))))
-        quadding = int(inherited(chain, "/Q", get(form, "/Q", 0)))
-        box = Box(widget)
-        if box.width <= 0 or box.height <= 0:
-            continue
         try:
+            budget[0] -= characters + 1
+            if budget[0] < 0:
+                raise bad_request("Hay demasiado texto que escribir en este formulario.")
+            da = parsed.text(inherited(chain, "/DA", get(parsed.form, "/DA")), MAX_TEXT_LENGTH)
+            size, color = parse_default_appearance(da)
+            quadding = int(inherited(chain, "/Q", get(parsed.form, "/Q", 0)))
+            box = Box(widget)
+            if box.width <= 0 or box.height <= 0:
+                continue
             if field.kind == "choice" and not field.flags & COMBO:
                 appearance, top = factory.listbox(box, shown, selected, size, color)
                 for node in field.nodes.values():
@@ -477,9 +543,17 @@ def draw_text(factory: AppearanceFactory, field: FormField, form: DictionaryObje
                     appearance = factory.comb(box, text, size, color, field.max_length)
                 else:
                     appearance = factory.single_line(box, text, size, color, quadding)
-        except DoesNotFit:
-            raise bad_request(f"El texto no cabe en el campo «{field.label}». Acórtalo.") from None
+        except cancellation.JobCancelled:
+            raise
+        except Exception as error:
+            if keep_on_failure:
+                drawn = False
+                continue
+            if isinstance(error, DoesNotFit):
+                raise bad_request(f"El texto no cabe en el campo «{field.label}». Acórtalo.") from None
+            raise
         widget[NameObject("/AP")] = DictionaryObject({NameObject("/N"): appearance})
+    return drawn
 
 
 def has_appearance(field: FormField) -> bool:
@@ -493,37 +567,52 @@ def fill_document(writer: PdfWriter, changes: dict[str, object], flatten: bool) 
     stale = get(form, "/NeedAppearances", False) == True
     factory = AppearanceFactory(writer)
     budget = [MAX_DRAWN_CHARACTERS]
-    for name, field in parsed.fields.items():
+    # Some untouched field still relies on the viewer to draw it.
+    undrawn = False
+    # Changed fields first, so the others cannot use up the drawing budget.
+    for name, field in sorted(parsed.fields.items(), key=lambda item: item[0] not in changes):
         cancellation.raise_if_cancelled()
         changed = name in changes
         if changed:
             field.value = changes[name]
+            field.truncated = False
             set_value(field, field.value)
         if field.kind in ("checkbox", "radio"):
-            draw_button(factory, field, changed)
+            # Without a /V there is nothing to correct the widgets' state with.
+            has_value = any("/V" in node for _, chain in field.widgets for node in chain)
+            draw_button(factory, field, changed or ((stale or flatten) and has_value))
         elif changed or ((stale or (flatten and not has_appearance(field))) and field.value):
-            draw_text(factory, field, form, budget)
+            # A cut value is never drawn: the appearance has the whole of it.
+            if field.truncated or not draw_text(factory, field, parsed, budget, not changed):
+                undrawn = True
 
     if flatten:
         default_resources = get(form, "/DR")
+        scan = ContentScan(writer)
         for page in writer.pages:
             cancellation.raise_if_cancelled()
-            flatten_page(writer, page, default_resources)
+            try:
+                flatten_page(writer, page, scan, default_resources)
+            except PageContentTooLarge:
+                raise bad_request("Las páginas tienen demasiado contenido para aplanar el formulario.") from None
         del writer.root_object[NameObject("/AcroForm")]
     else:
-        # The appearances are drawn here; a viewer must not redo them. XFA
-        # would be shown instead of these values by Acrobat.
-        for key in ("/NeedAppearances", "/XFA"):
-            form.pop(key, None)
+        # The appearances are drawn here; a viewer must not redo them, unless
+        # one could not be. XFA would be shown instead of these values by Acrobat.
+        if not (stale and undrawn):
+            form.pop("/NeedAppearances", None)
+        form.pop("/XFA", None)
     # Usage-rights signatures break on any change and make Acrobat complain.
     for key in ("/Perms", "/NeedsRendering"):
         writer.root_object.pop(key, None)
 
 
 @router.post("/api/fill-forms/read")
-def read_fields(file: UploadFile = File(...)):
+def read_fields(request: Request, file: UploadFile = File(...)):
     try:
-        reader, parsed, xfa = read_form(file)
+        check_form_upload(file)
+        with cancellation.cancellable_job(request), form_job(file):
+            reader, parsed, xfa = read_form(file)
         fields = []
         for field in parsed.fields.values():
             fields.append({
@@ -555,11 +644,10 @@ def fill_forms(
 ):
     writer = None
     try:
-        reader, parsed, _ = read_form(file)
-        changes = parse_values(values, parsed)
-        with cancellation.cancellable_job(request), heavy_jobs.heavy_job(
-            job_estimate_mb("fill-forms", upload_size(file)), [file]
-        ):
+        check_form_upload(file)
+        with cancellation.cancellable_job(request), form_job(file):
+            reader, parsed, _ = read_form(file)
+            changes = parse_values(values, parsed)
             writer = PdfWriter(clone_from=reader)
             fill_document(writer, changes, flatten)
             writer.compress_identical_objects(remove_duplicates=False, remove_unreferenced=True)

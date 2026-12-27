@@ -370,7 +370,9 @@ tabla está en `HEAVY_JOB_ESTIMATES`) y la reserva de un presupuesto común,
   La excepción son las imágenes de
   **Imágenes a PDF** y **Firmar PDF**: su estimación cuenta los píxeles
   (8 bytes por píxel al decodificarlas), así que una imagen pequeña en disco
-  pero enorme en píxeles espera como un trabajo grande.
+  pero enorme en píxeles espera como un trabajo grande. La otra es **Rellenar
+  formularios**, que reserva al menos 200 MB con cualquier tamaño, porque un PDF
+  pequeño puede necesitar mucha memoria al leerlo.
 - Si el turno no llega en `HEAVY_JOB_WAIT_SECONDS`, o ya hay
   `HEAVY_JOB_MAX_WAITING` peticiones esperando, la respuesta es `503`
   («El servidor está ocupado con otros documentos grandes...») con la
