@@ -145,10 +145,12 @@ firmar, Extraer texto e imágenes, Flujo de trabajo):
     Los dos usan Ghostscript. PDF/A convierte los colores a RGB, incrusta el
     perfil sRGB como intención de salida y descarta lo que el estándar
     prohíbe (JavaScript, transparencias en PDF/A-1...). El resultado se
-    identifica como PDF/A en sus metadatos, pero el servidor no lo valida
-    con un verificador externo (como veraPDF): si un trámite lo exige,
-    compruébalo con uno. No acepta PDF con contraseña. Reparar responde `400`
-    si del archivo no se puede salvar ninguna página.
+    identifica como PDF/A en sus metadatos. Las pruebas validan con veraPDF
+    las tres versiones a partir de unos archivos de ejemplo (texto, imagen y
+    transparencias), pero el servidor no valida lo que tú conviertes: si un
+    trámite lo exige, compruébalo con un verificador como veraPDF. No acepta
+    PDF con contraseña. Reparar responde `400` si del archivo no se puede
+    salvar ninguna página.
 
 La interfaz tiene modo oscuro automático: sigue la preferencia de tema claro
 u oscuro del sistema operativo.
@@ -605,6 +607,18 @@ flujo de trabajo y en las pruebas de seguridad) sin Ghostscript; las de OCR
 sin OCRmyPDF o Tesseract. La prueba de que un tiempo agotado termina también
 los procesos hijos solo se ejecuta en Linux, y la de `malloc_trim` solo en
 Linux. Las pruebas no forman parte de la imagen de Docker.
+
+La validación de PDF/A (`tests/test_pdfa_verapdf.py`) usa la orden `verapdf`
+si está en el PATH. Si no, usa la imagen de Docker indicada en
+`VERAPDF_IMAGE`, que ya tiene que estar descargada (GitHub Actions fija una
+por su digest). Sin ninguna de las dos, se omite. Cuando las pruebas corren
+dentro de un contenedor, `PDFA_SAMPLES_DIR` guarda los PDF convertidos en las
+carpetas `1b`, `2b` y `3b` para validarlos después desde fuera, una carpeta
+cada vez:
+
+```bash
+docker run --rm -v /ruta/muestras/2b:/data:ro verapdf/cli --flavour 2b --format text -v /data
+```
 
 ## Estructura del proyecto
 
