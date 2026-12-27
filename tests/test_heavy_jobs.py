@@ -314,6 +314,11 @@ def test_waiting_organizer_save_keeps_its_document(client, documents_dir, monkey
 
 
 def test_big_jobs_return_freed_memory_with_malloc_trim(monkeypatch):
+    # A trim that an earlier test left scheduled (2 s delay) must not fire during this one.
+    if heavy_jobs._trim_timer is not None:
+        heavy_jobs._trim_timer.cancel()
+        heavy_jobs._trim_timer.join()
+        heavy_jobs._trim_timer = None
     trims = []
     monkeypatch.setattr(heavy_jobs, "MALLOC_TRIM", lambda pad: trims.append(pad) or 1)
     monkeypatch.setattr(heavy_jobs, "MALLOC_TRIM_DELAY_SECONDS", 0.01)
