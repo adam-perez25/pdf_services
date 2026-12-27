@@ -15,12 +15,21 @@ from pathlib import Path
 import shutil
 import time
 import zipfile
+import zlib
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from PIL import Image, ImageChops
-from pypdf import PdfReader
-from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject, NameObject, NumberObject, StreamObject
+from pypdf import PdfReader, apply_configuration, get_configuration
+from pypdf.generic import (
+    ArrayObject,
+    DictionaryObject,
+    EncodedStreamObject,
+    IndirectObject,
+    NameObject,
+    NumberObject,
+    StreamObject,
+)
 from starlette.background import BackgroundTask
 
 from app import cancellation, config, heavy_jobs
@@ -305,6 +314,47 @@ def decode_with_transparency(image: StreamObject):
     return picture
 
 
+# Decoded bytes a pixel may need (CMYK, or 16 bit RGB rounded up).
+MAX_SAMPLE_BYTES_PER_PIXEL = 8
+# From here on (75 MB of RGB) a decode reserves double.
+BIG_DECODE_PIXELS = 25_000_000
+
+
+def room_to_decode(pixels: int):
+    """pypdf stops inflating a stream at 75 MB, which a large colour scan
+    passes. The image's own size was already checked against the pixel cap, so
+    it may inflate as far as that size needs, and no further."""
+    current = get_configuration()
+    needed = pixels * MAX_SAMPLE_BYTES_PER_PIXEL
+    names = (
+        "zlib_maximum_output_length",
+        "lzw_maximum_output_length",
+        "run_length_maximum_output_length",
+        "ascii85_maximum_output_length",
+        "image_maximum_buffer_size",
+        "stream_decoding_work_maximum_length",
+    )
+    return apply_configuration(**{name: max(getattr(current, name), needed) for name in names})
+
+
+def palette_readable(image: StreamObject) -> StreamObject:
+    """pypdf only applies the palette of an indexed image whose last filter is
+    Flate or run length; with any other it comes out black. Such an image is
+    handed over recompressed with Flate."""
+    colour_space = image.get("/ColorSpace")
+    colour_space = colour_space.get_object() if colour_space is not None else None
+    indexed = isinstance(colour_space, ArrayObject) and colour_space[:1] == ["/Indexed"]
+    if not indexed or last_filter(image) not in ("/ASCIIHexDecode", "/ASCII85Decode", "/LZWDecode"):
+        return image
+    plain = EncodedStreamObject()
+    for key in image:
+        if key not in ("/Filter", "/DecodeParms", "/Length"):
+            plain[NameObject(key)] = image.raw_get(key)
+    plain[NameObject("/Filter")] = NameObject("/FlateDecode")
+    plain._data = zlib.compress(image.get_data(), 1)
+    return plain
+
+
 def image_bytes(image: StreamObject | None) -> tuple[bytes, str]:
     """The image as a file, and its extension. Raises if it cannot be read."""
     if image is None:
@@ -324,7 +374,8 @@ def image_bytes(image: StreamObject | None) -> tuple[bytes, str]:
             raise ValueError("a soft mask with its own soft mask")
         if pixels_to_decode(image) > IMAGE_MAX_PIXELS:
             raise ValueError("image over the pixel limit")
-        picture = decode_with_transparency(image)
+        with room_to_decode(pixels_to_decode(image)):
+            picture = decode_with_transparency(palette_readable(image))
         output = BytesIO()
         if picture.mode == "CMYK":
             picture.save(output, format="TIFF", compression="tiff_adobe_deflate")
@@ -484,7 +535,9 @@ def extract_images(
             # its reservation, and one job never waits while holding another.
             deadline = time.monotonic() + config.EXTRACT_IMAGES_TIMEOUT_SECONDS
             biggest = biggest_decode(images, deadline)
-            floor = 0 if estimate else decoded_image_mb(biggest)
+            # Undoing a PNG predictor on a big scan takes about twice the usual
+            # memory per pixel.
+            floor = 0 if estimate else decoded_image_mb(biggest * (2 if biggest > BIG_DECODE_PIXELS else 1))
             queued_at = time.monotonic()
             with heavy_jobs.heavy_job(floor, [file]):
                 # Waiting for memory is not extraction time.

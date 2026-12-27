@@ -1,3 +1,4 @@
+import base64
 from contextlib import contextmanager
 import errno
 from io import BytesIO
@@ -8,6 +9,7 @@ from PIL import Image
 from pypdf import PdfWriter
 from pypdf.generic import (
     ArrayObject,
+    ByteStringObject,
     BooleanObject,
     DecodedStreamObject,
     DictionaryObject,
@@ -376,7 +378,7 @@ def test_a_small_file_with_a_big_image_reserves_memory_for_its_pixels(client, re
 
     extract(client, pdf_bytes(writer))
 
-    assert reservations == [0, heavy_jobs.decoded_image_mb(40_000_000)]
+    assert reservations == [0, heavy_jobs.decoded_image_mb(80_000_000)]  # big: reserved twice
 
 
 def test_a_passed_through_jpeg_reserves_nothing(client, reservations):
@@ -720,3 +722,47 @@ def test_a_mask_larger_on_one_side_only_is_resized_to_the_image(client):
     response = extract(client, pdf_bytes(writer))
 
     assert Image.open(BytesIO(response.content)).size == (40, 30)
+
+
+def test_a_large_scan_over_the_library_default_limit_is_extracted(client):
+    """6000 x 4500 RGB inflates to 81 MB, past the 75 MB pypdf stops at."""
+    writer = PdfWriter()
+    add_page(writer, add_flate(writer, size=(6000, 4500)))
+
+    response = extract(client, pdf_bytes(writer))
+
+    assert response.status_code == 200, response.text
+    with Image.open(BytesIO(response.content)) as picture:
+        assert picture.size == (6000, 4500)
+        assert picture.getpixel((5999, 4499)) == (10, 200, 30)
+
+
+def test_a_stream_far_larger_than_its_image_is_still_stopped(client):
+    writer = PdfWriter()
+    bomb = zlib.compress(bytes(90_000_000), 1)
+    add_page(writer, add_image(writer, bomb, 8, 6, "/FlateDecode"))
+
+    response = extract(client, pdf_bytes(writer))
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == images_router.ALL_SKIPPED_MESSAGE
+
+
+@pytest.mark.parametrize("filter_name, encode", [
+    ("/ASCIIHexDecode", lambda data: data.hex().encode() + b">"),
+    ("/ASCII85Decode", lambda data: base64.a85encode(data) + b"~>"),
+])
+def test_an_indexed_image_keeps_its_palette(client, filter_name, encode):
+    writer = PdfWriter()
+    reference = add_image(writer, encode(bytes([1] * 48)), 8, 6, filter_name)
+    reference.get_object()[NameObject("/ColorSpace")] = ArrayObject([
+        NameObject("/Indexed"), NameObject("/DeviceRGB"), NumberObject(1),
+        ByteStringObject(bytes([0, 0, 0, 200, 40, 40])),
+    ])
+    add_page(writer, reference)
+
+    response = extract(client, pdf_bytes(writer))
+
+    assert response.status_code == 200, response.text
+    with Image.open(BytesIO(response.content)) as picture:
+        assert picture.convert("RGB").getpixel((3, 3)) == (200, 40, 40)
