@@ -93,6 +93,13 @@ PDF_TO_IMAGES_TIMEOUT_SECONDS = env_int("PDF_TO_IMAGES_TIMEOUT_SECONDS", 300, 10
 PDF_TO_IMAGES_SECONDS_PER_PAGE = env_int("PDF_TO_IMAGES_SECONDS_PER_PAGE", 3, 0, 600)
 PDF_TO_IMAGES_MAX_TIMEOUT_SECONDS = env_int("PDF_TO_IMAGES_MAX_TIMEOUT_SECONDS", 7200, 10, 7 * 24 * 3600)
 
+# Extract images: how many images one PDF may have, their total size, the free
+# disk they must leave, and the time limit (checked between images).
+EXTRACT_IMAGES_MAX_IMAGES = env_int("EXTRACT_IMAGES_MAX_IMAGES", 2000, 1, 100_000)
+EXTRACT_IMAGES_MAX_MB = env_int("EXTRACT_IMAGES_MAX_MB", 2000, 1, 1_000_000)
+EXTRACT_IMAGES_MIN_FREE_MB = env_int("EXTRACT_IMAGES_MIN_FREE_MB", 512, 0, 1_000_000)
+EXTRACT_IMAGES_TIMEOUT_SECONDS = env_int("EXTRACT_IMAGES_TIMEOUT_SECONDS", 600, 10, 24 * 3600)
+
 OFFICE_TIMEOUT_SECONDS = env_int("OFFICE_TIMEOUT_SECONDS", 300, 10, 24 * 3600)
 
 # split-zip writes every part into one ZIP in the temporary folder: at most this

@@ -17,6 +17,7 @@ from app.middleware import (
 )
 from app.routers import (
     compress,
+    extract_images,
     extract_text,
     health,
     html_pages,
@@ -94,6 +95,7 @@ app.include_router(protect.router)
 app.include_router(stamp.router)
 app.include_router(metadata.router)
 app.include_router(extract_text.router)
+app.include_router(extract_images.router)
 app.include_router(sign.router)
 app.include_router(ocr.router)
 app.include_router(jobs.router)

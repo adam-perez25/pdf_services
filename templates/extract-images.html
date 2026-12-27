@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Extraer imágenes | PDF Toolkit</title>
+    <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="tool-page">
+    <a class="skip-link" href="#main">Saltar al contenido</a>
+    <div class="app-layout">
+    <nav id="side-nav" class="side-nav" aria-label="Herramientas">
+        <a class="back-button" href="/">&#8592; Menú</a>
+    </nav>
+    <main class="shell service-page" id="main">
+        <section class="intro">
+            <p class="eyebrow">Extraer texto e imágenes</p>
+            <h1>Saca las imágenes<br><em>de tus PDFs.</em></h1>
+            <p class="lede">Descarga las fotos y gráficos que lleva dentro un PDF, con su resolución original.</p>
+        </section>
+
+        <section class="workspace" aria-labelledby="extract-images-title">
+            <div class="view-heading">
+                <h2 id="extract-images-title">Documento PDF</h2>
+                <p class="view-lede">Se extraen las imágenes incrustadas, no una captura de las páginas (para eso está «PDF a imágenes»). Varias imágenes se descargan en un ZIP.</p>
+            </div>
+
+            <ol class="steps" aria-label="Pasos">
+                <li class="step" aria-current="step"><span class="step-number">1</span>Elige el archivo</li>
+                <li class="step"><span class="step-number">2</span>Ajusta</li>
+                <li class="step"><span class="step-number">3</span>Descarga</li>
+            </ol>
+
+            <form class="tool-layout" id="extract-images-form">
+                <div class="tool-files">
+                    <label class="dropzone" for="extract-images-input" id="extract-images-dropzone">
+                        <span class="drop-icon">+</span>
+                        <span><strong>Seleccionar PDF</strong><small id="extract-images-file-name">o arrástralo aquí</small></span>
+                        <input id="extract-images-input" type="file" accept="application/pdf,.pdf">
+                    </label>
+                </div>
+                <div class="tool-options">
+                    <label class="name-field">
+                        <span>Nombre base de las imágenes</span>
+                        <input id="extract-images-base-name" type="text" value="imagenes" maxlength="120" autocomplete="off">
+                    </label>
+                    <div class="action-bar">
+                        <button class="primary-button" type="submit">
+                            <span>Extraer y descargar</span>
+                            <span aria-hidden="true">&#8594;</span>
+                        </button>
+                        <p id="extract-images-status" class="status" role="status"></p>
+                    </div>
+                </div>
+            </form>
+        </section>
+    </main>
+    </div>
+    <script src="/static/tools.js"></script>
+    <script src="/static/common.js"></script>
+    <script src="/static/extract-images.js"></script>
+</body>
+</html>
