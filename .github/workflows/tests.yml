@@ -10,8 +10,14 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    env:
+      # Validates the PDF/A output in tests/test_pdfa_verapdf.py. Pinned by digest (veraPDF 1.30.4).
+      VERAPDF_IMAGE: verapdf/cli@sha256:63368707c56282f201d51c04b6697e0f25ba80fae48a855955cecb31512f2d88
     steps:
       - uses: actions/checkout@v7
+
+      - name: Download veraPDF
+        run: docker pull "$VERAPDF_IMAGE"
 
       - uses: actions/setup-python@v7
         with:
