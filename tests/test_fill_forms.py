@@ -712,3 +712,89 @@ def test_a_button_without_a_value_keeps_its_state(client):
     form.field("a", "/Btn", (20, 300, 40, 320), AS=name("/Yes"), AP=DictionaryObject({name("/N"): appearance}))
     reader = reader_of(fill(client, form.save(), {}))
     assert widgets(reader)[0]["/AS"] == "/Yes"
+
+
+def undrawable_form(value: str, extra: dict) -> bytes:
+    """An untouched field with a value, no appearance, and another to fill."""
+    form = FormBuilder()
+    reference = form.field("viejo", "/Tx", (20, 300, 80, 320), V=TextStringObject(value), TU=TextStringObject("Antiguo"))
+    reference.get_object().update({name("/" + key): item for key, item in extra.items()})
+    form.field("otro", "/Tx", (20, 260, 280, 280))
+    return form.save()
+
+
+UNDRAWABLE = [
+    ("漢字", {"Ff": NumberObject(READ_ONLY)}),
+    ("largo " * 40, {}),  # does not fit in its box
+    ("x " * 6000, {"Ff": NumberObject(MULTILINE)}),  # longer than can be edited here
+]
+
+
+@pytest.mark.parametrize("value, extra", UNDRAWABLE)
+def test_flatten_refuses_to_drop_a_field_it_cannot_draw(client, documents_dir, value, extra):
+    response = fill(client, undrawable_form(value, extra), {"otro": "nuevo"}, flatten=True)
+    assert response.status_code == 400, response.text
+    assert "Antiguo" in response.json()["detail"] and "aplan" in response.json()["detail"]
+    assert not list(documents_dir.iterdir())
+
+
+@pytest.mark.parametrize("value, extra", UNDRAWABLE)
+def test_an_undrawable_field_is_left_alone_without_flattening(client, value, extra):
+    response = fill(client, undrawable_form(value, extra), {"otro": "nuevo"})
+    assert response.status_code == 200, response.text
+
+
+def test_flatten_ignores_a_hidden_field_it_cannot_draw(client):
+    content = undrawable_form("漢字", {"F": NumberObject(2)})
+    response = fill(client, content, {"otro": "nuevo"}, flatten=True)
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("content", [b"q " * 2000, b"Q " * 2000])
+def test_flatten_limits_the_operators_it_adds_to_balance_pages(client, documents_dir, content):
+    # A small shared stream would otherwise be answered with output on every page.
+    response = fill(client, pages_sharing_content(200, content), {}, flatten=True)
+    assert response.status_code == 400 and "demasiado" in response.json()["detail"]
+    assert not list(documents_dir.iterdir())
+
+
+@pytest.mark.parametrize("flatten", [False, True])
+@pytest.mark.parametrize("value", [TextStringObject("Yes"), name("/Si")])
+def test_a_ticked_box_with_an_odd_value_stays_ticked(client, value, flatten):
+    form = FormBuilder()
+    form.form[name("/NeedAppearances")] = BooleanObject(True)
+    appearance = DictionaryObject({name("/Yes"): form.stream(), name("/Off"): form.stream(b"")})
+    form.field("a", "/Btn", (20, 300, 40, 320), V=value, AS=name("/Yes"),
+               AP=DictionaryObject({name("/N"): appearance}))
+    response = fill(client, form.save(), {}, flatten=flatten)
+    if flatten:
+        assert ink_box(response.content) is not None
+    else:
+        assert widgets(reader_of(response))[0]["/AS"] == "/Yes"
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_a_bad_appearance_stream_is_decoded_only_once(client, monkeypatch, broken):
+    form = FormBuilder()
+    form.form[name("/DA")] = compressed(form, b"/Helv 10 Tf 0 g" + b" " * 200)
+    form.form[name("/NeedAppearances")] = BooleanObject(True)  # draw without flattening
+    for index in range(20):
+        form.field(f"a{index}", "/Tx", (20, 10 + 15 * index, 200, 22 + 15 * index), V=TextStringObject("x"))
+    content = form.save()
+    decoded = []
+    original = pypdf.filters.decode_stream_data
+
+    def counting(stream):
+        decoded.append(stream)
+        if broken:
+            raise ValueError("damaged stream")
+        return original(stream)
+
+    monkeypatch.setattr(form_appearance, "decode_stream_data", counting)
+    monkeypatch.setattr(fill_router, "MAX_STREAM_BYTES", 100)
+    response = fill(client, content, {})
+    assert len(decoded) == 1
+    if broken:
+        assert response.status_code == 200, response.text
+    else:
+        assert response.status_code == 400 and response.json()["detail"] == fill_router.TOO_COMPLEX_MESSAGE

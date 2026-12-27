@@ -37,6 +37,9 @@ MAX_NUMBERS = 16  # a rectangle, matrix or color needs at most 6
 # added up over all pages.
 MAX_FLATTEN_CONTENT_BYTES = 10_000_000
 MAX_FLATTEN_CONTENT_PARTS = 100_000
+# q and Q operators that flattening may add, over all pages, to balance content
+# that leaves them unmatched: a shared stream is balanced again on every page.
+MAX_FLATTEN_BALANCE_OPERATORS = 100_000
 
 
 class DoesNotFit(Exception):
@@ -342,6 +345,7 @@ class ContentScan:
         self.streams: dict[tuple, tuple[int, int]] = {}
         self.bytes = 0
         self.parts = 0
+        self.added = 0
 
     def balance(self, items: list) -> tuple[int, int]:
         """(Q operators without a q, q operators left open) of the streams in a row."""
@@ -356,6 +360,9 @@ class ContentScan:
             pops, pushes = self._stream_balance(stream)
             missing += max(pops - depth, 0)
             depth = max(depth - pops, 0) + pushes
+        self.added += missing + depth
+        if self.added > MAX_FLATTEN_BALANCE_OPERATORS:
+            raise PageContentTooLarge
         return missing, depth
 
     def _stream_balance(self, stream: StreamObject) -> tuple[int, int]:

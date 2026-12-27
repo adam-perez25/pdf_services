@@ -24,6 +24,7 @@ from pypdf.generic import (
 from app import cancellation, heavy_jobs
 from app.errors import processing_error
 from app.form_appearance import (
+    HIDDEN_FLAGS,
     AppearanceFactory,
     Box,
     ContentScan,
@@ -85,6 +86,7 @@ XFA_MESSAGE = (
     "Ábrelo con Adobe Acrobat Reader."
 )
 TOO_COMPLEX_MESSAGE = "El formulario tiene demasiados elementos o está dañado."
+TOO_MUCH_TEXT_MESSAGE = "Hay demasiado texto que escribir en este formulario."
 READ_ERROR_MESSAGE = "No se pudo leer el formulario del PDF."
 FILL_ERROR_MESSAGE = "No se pudo rellenar el formulario."
 
@@ -95,11 +97,13 @@ def bad_request(detail: str) -> HTTPException:
 
 class PdfText:
     """Field values and options as text. Long values may be stored as streams:
-    each is decoded once, and they share one budget per parse."""
+    each is decoded once, even if that fails, and they share one budget per
+    parse."""
 
     def __init__(self):
         self.streams: dict[int, str] = {}
         self.decoded = 0
+        self.damaged: set[int] = set()
 
     def __call__(self, value, limit: int = 2 * MAX_TEXT_LENGTH + 2) -> str:
         """At most `limit` characters; longer objects are cut before converting."""
@@ -109,7 +113,13 @@ class PdfText:
         if isinstance(value, StreamObject):
             text = self.streams.get(id(value))
             if text is None:
-                data = stream_data(value)
+                if id(value) in self.damaged:
+                    raise ValueError("a stream that could not be decoded")
+                try:
+                    data = stream_data(value)
+                except Exception:
+                    self.damaged.add(id(value))
+                    raise
                 self.decoded += len(data)
                 if self.decoded > MAX_STREAM_BYTES:
                     raise bad_request(TOO_COMPLEX_MESSAGE)
@@ -524,7 +534,7 @@ def draw_text(
         try:
             budget[0] -= characters + 1
             if budget[0] < 0:
-                raise bad_request("Hay demasiado texto que escribir en este formulario.")
+                raise bad_request(TOO_MUCH_TEXT_MESSAGE)
             da = parsed.text(inherited(chain, "/DA", get(parsed.form, "/DA")), MAX_TEXT_LENGTH)
             size, color = parse_default_appearance(da)
             quadding = int(inherited(chain, "/Q", get(parsed.form, "/Q", 0)))
@@ -543,7 +553,12 @@ def draw_text(
                     appearance = factory.comb(box, text, size, color, field.max_length)
                 else:
                     appearance = factory.single_line(box, text, size, color, quadding)
-        except cancellation.JobCancelled:
+        except HTTPException as error:
+            # A cancelled job or a spent stream budget ends the request: going
+            # on would decode the same stream again for every widget.
+            if keep_on_failure and error.detail == TOO_MUCH_TEXT_MESSAGE:
+                drawn = False
+                continue
             raise
         except Exception as error:
             if keep_on_failure:
@@ -558,6 +573,24 @@ def draw_text(
 
 def has_appearance(field: FormField) -> bool:
     return all(isinstance(get(widget, "/AP"), DictionaryObject) and "/N" in widget["/AP"] for widget, _ in field.widgets)
+
+
+def would_vanish(widget: DictionaryObject) -> bool:
+    """Flattening would leave nothing where a viewer now shows this widget's value."""
+    if int(get(widget, "/F", 0)) & HIDDEN_FLAGS:
+        return False
+    appearance = get(widget, "/AP")
+    normal = get(appearance, "/N") if isinstance(appearance, DictionaryObject) else None
+    return not isinstance(normal, StreamObject)
+
+
+def has_button_value(field: FormField) -> bool:
+    """The stored /V names "off" or one of the field's states, so it can be
+    trusted over what the widgets show."""
+    value = inherited(field.widgets[0][1], "/V")
+    if not isinstance(value, NameObject):
+        return False
+    return value == "/Off" or value[1:] in {export for export, _ in field.options}
 
 
 def fill_document(writer: PdfWriter, changes: dict[str, object], flatten: bool) -> None:
@@ -578,13 +611,17 @@ def fill_document(writer: PdfWriter, changes: dict[str, object], flatten: bool) 
             field.truncated = False
             set_value(field, field.value)
         if field.kind in ("checkbox", "radio"):
-            # Without a /V there is nothing to correct the widgets' state with.
-            has_value = any("/V" in node for _, chain in field.widgets for node in chain)
-            draw_button(factory, field, changed or ((stale or flatten) and has_value))
+            # Without a usable /V there is nothing to correct the widgets' state with.
+            draw_button(factory, field, changed or ((stale or flatten) and has_button_value(field)))
         elif changed or ((stale or (flatten and not has_appearance(field))) and field.value):
             # A cut value is never drawn: the appearance has the whole of it.
             if field.truncated or not draw_text(factory, field, parsed, budget, not changed):
                 undrawn = True
+                if flatten and any(would_vanish(widget) for widget, _ in field.widgets):
+                    raise bad_request(
+                        f"El campo «{field.label}» no se puede dibujar y desaparecería al aplanar el formulario. "
+                        "Desmarca «Bloquear las respuestas (aplanar)» para conservarlo."
+                    )
 
     if flatten:
         default_resources = get(form, "/DR")
