@@ -1,12 +1,12 @@
 """Extract images: the pictures embedded in a PDF, not renders of its pages.
 
 A JPEG or JPEG 2000 picture comes out exactly as it is stored; anything else
-(or a picture with a soft mask) is rebuilt as PNG, or TIFF for CMYK. The PDF
-is untrusted, so sizes are checked from the image dictionary before decoding,
-pypdf caps what a compressed stream may inflate to, and the number of images,
+(or a picture with a soft mask or an explicit mask) is rebuilt as PNG, or TIFF
+for CMYK. The PDF is untrusted, so sizes are checked before decoding (the
+dictionary's, and the header's of an embedded JPEG), pypdf caps what a compressed stream may inflate to, and the number of images,
 the output size, the free disk and the time are all limited
-(config.EXTRACT_IMAGES_*). Images written inline in a page's content stream
-are not extracted.
+(config.EXTRACT_IMAGES_*). Images written inline in a page's content stream, or
+used only by annotations or patterns, are not extracted.
 """
 from collections import deque
 import hashlib
@@ -18,8 +18,9 @@ import zipfile
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
+from PIL import Image, ImageChops
 from pypdf import PdfReader
-from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject, StreamObject
+from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject, NameObject, NumberObject, StreamObject
 from starlette.background import BackgroundTask
 
 from app import cancellation, config, heavy_jobs
@@ -59,6 +60,11 @@ STORED_FORMATS = {
     "/DCTDecode": ("jpg", (b"\xff\xd8",)),
     "/JPXDecode": ("jp2", (b"\x00\x00\x00\x0cjP  ", b"\xff\x4f\xff\x51")),
 }
+# The entries of an image (and of what they point to) that decoding reads
+# streams through: see release_decoded.
+DECODED_KEYS = ("/SMask", "/Mask", "/ColorSpace", "/DecodeParms", "/JBIG2Globals", "/Alternate")
+# Colour spaces and filter parameters are short arrays; the rest is not used.
+DECODED_ARRAY_ITEMS = 32
 
 
 def reference_key(value):
@@ -68,11 +74,12 @@ def reference_key(value):
     return id(value)
 
 
-def find_images(reader: PdfReader) -> list[tuple[int, StreamObject]]:
+def find_images(reader: PdfReader) -> list[tuple[int, StreamObject | None]]:
     """(page number, image) for every image object, once, in page order.
 
     Looks in the resources of each page and of the forms they draw, without
-    decoding anything. Shared resources and forms are only walked once.
+    decoding anything. Shared resources and forms are only walked once. An
+    object that cannot even be read is listed as None, to be counted as skipped.
     """
     found = []
     seen = set()
@@ -95,12 +102,18 @@ def find_images(reader: PdfReader) -> list[tuple[int, StreamObject]]:
                 if key in seen:
                     continue
                 seen.add(key)
-                item = xobjects[name]
-                if not isinstance(item, StreamObject):
+                try:
+                    item = xobjects[name]
+                except MemoryError:
+                    raise
+                except Exception as error:
+                    logger.warning("Could not read an object on page %d: %s", page_number, error)
+                    item = None
+                if item is not None and not isinstance(item, StreamObject):
                     continue
-                if item.get("/Subtype") == "/Form":
+                if item is not None and item.get("/Subtype") == "/Form":
                     pending.append(item)
-                elif item.get("/Subtype") == "/Image":
+                elif item is None or item.get("/Subtype") == "/Image":
                     found.append((page_number, item))
                     if len(found) > config.EXTRACT_IMAGES_MAX_IMAGES:
                         raise HTTPException(
@@ -119,34 +132,166 @@ def soft_mask(image: StreamObject) -> StreamObject | None:
     return mask if isinstance(mask, StreamObject) else None
 
 
+def stencil_mask(image: StreamObject) -> StreamObject | None:
+    """The 1 bit explicit /Mask of an image (a soft mask takes precedence)."""
+    if soft_mask(image) is not None:
+        return None
+    mask = image.get("/Mask")
+    mask = mask.get_object() if mask is not None else None
+    if isinstance(mask, StreamObject) and mask.get("/ImageMask") == True:  # noqa: E712
+        return mask
+    return None
+
+
+def colour_key(image: StreamObject) -> list[tuple[int, int]] | None:
+    """The [min max] ranges per component of a colour key /Mask.
+
+    Only the plain case is applied, where the decoded pixels are the stored
+    samples: 8 bit /DeviceGray or /DeviceRGB without /Decode.
+    """
+    if soft_mask(image) is not None or "/Decode" in image or image.get("/BitsPerComponent") != 8:
+        return None
+    mask = image.get("/Mask")
+    mask = mask.get_object() if mask is not None else None
+    color_space = image.get("/ColorSpace")
+    color_space = color_space.get_object() if color_space is not None else None
+    components = {"/DeviceGray": 1, "/DeviceRGB": 3}.get(color_space) if isinstance(color_space, str) else None
+    if not isinstance(mask, ArrayObject) or components is None or len(mask) != 2 * components:
+        return None
+    values = [value.get_object() for value in mask]
+    if not all(isinstance(value, int) for value in values):
+        return None
+    return list(zip(values[::2], values[1::2]))
+
+
 def declared_pixels(image: StreamObject) -> int:
     """Pixels the image dictionary declares (0 for a broken one)."""
     try:
         return max(0, int(image["/Width"])) * max(0, int(image["/Height"]))
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return 0
+
+
+def last_filter(image: StreamObject) -> str | None:
+    filters = image.get("/Filter")
+    filters = filters.get_object() if filters is not None else None
+    if isinstance(filters, ArrayObject):
+        filters = filters[-1].get_object() if filters else None
+    return filters if isinstance(filters, str) else None
+
+
+def real_pixels(image: StreamObject) -> int:
+    """The declared pixels, or more if the header of the embedded JPEG or
+    JPEG 2000 says so: that is the size it really decodes to."""
+    pixels = declared_pixels(image)
+    if last_filter(image) not in STORED_FORMATS:
+        return pixels
+    try:
+        with Image.open(BytesIO(image.get_data()), formats=("JPEG", "JPEG2000")) as header:
+            return max(pixels, header.width * header.height)
+    except (Image.DecompressionBombWarning, Image.DecompressionBombError):
+        return IMAGE_MAX_PIXELS + 1
+    except Exception:
+        return pixels  # decoding it will fail and the image is skipped
 
 
 def stored_format(image: StreamObject) -> tuple[str, tuple[bytes, ...]] | None:
     """The image file format the stream already holds, if it can be copied as is."""
-    if soft_mask(image) is not None:
+    if soft_mask(image) is not None or stencil_mask(image) is not None or colour_key(image) is not None:
         return None  # the transparency would be lost
-    filters = image.get("/Filter")
-    filters = filters.get_object() if filters is not None else None
-    if isinstance(filters, ArrayObject):
-        filters = filters[-1] if filters else None
-    return STORED_FORMATS.get(filters)
+    return STORED_FORMATS.get(last_filter(image))
 
 
 def pixels_to_decode(image: StreamObject) -> int:
     if stored_format(image) is not None:
         return 0
+    mask = soft_mask(image) or stencil_mask(image)
+    return max(real_pixels(image), real_pixels(mask) if mask is not None else 0)
+
+
+def reservation_pixels(image: StreamObject | None) -> int:
+    """pixels_to_decode for the memory reservation; a broken image needs none,
+    it is skipped later."""
+    if image is None:
+        return 0
+    try:
+        try:
+            return pixels_to_decode(image)
+        finally:
+            release_decoded(image)
+    except MemoryError:
+        raise
+    except Exception:
+        return 0
+
+
+def decode_without_soft_mask(image: StreamObject):
+    """decode_as_image ignoring /SMask: pypdf drops a mask of another size
+    without saying so, so masks are applied here."""
+    mask = image.pop("/SMask", None)
+    try:
+        picture = image.decode_as_image()
+    finally:
+        if mask is not None:
+            image[NameObject("/SMask")] = mask
+    if picture is None:
+        raise ValueError("pypdf could not decode the image")
+    return picture
+
+
+def stencil_alpha(mask: StreamObject) -> Image.Image:
+    """The alpha channel of a stencil mask: sample 0 paints, 1 leaves out,
+    the other way round with /Decode [1 0]."""
+    decode = mask.pop("/Decode", None)
+    bits = mask.get("/BitsPerComponent")
+    if bits is None:  # optional in a stencil, but pypdf assumes 8
+        mask[NameObject("/BitsPerComponent")] = NumberObject(1)
+    try:
+        samples = decode_without_soft_mask(mask).convert("L")
+    finally:
+        if decode is not None:
+            mask[NameObject("/Decode")] = decode
+        if bits is None:
+            del mask["/BitsPerComponent"]
+    if decode is not None and list(decode.get_object()) == [1, 0]:
+        return samples
+    return ImageChops.invert(samples)
+
+
+def colour_key_alpha(picture: Image.Image, ranges: list[tuple[int, int]]) -> Image.Image:
+    """Transparent where every component is inside its range."""
+    matched = None
+    for band, (low, high) in zip(picture.split(), ranges):
+        inside = band.point([255 if low <= value <= high else 0 for value in range(256)])
+        matched = inside if matched is None else ImageChops.darker(matched, inside)
+    return ImageChops.invert(matched)
+
+
+def decode_with_transparency(image: StreamObject):
+    picture = decode_without_soft_mask(image)
+    ranges = colour_key(image)
     mask = soft_mask(image)
-    return max(declared_pixels(image), declared_pixels(mask) if mask is not None else 0)
+    stencil = stencil_mask(image)
+    if mask is not None:
+        alpha = decode_without_soft_mask(mask).convert("L")
+    elif stencil is not None:
+        alpha = stencil_alpha(stencil)
+    elif ranges is not None and len(picture.getbands()) == len(ranges):
+        alpha = colour_key_alpha(picture, ranges)
+    else:
+        return picture
+    if alpha.size != picture.size:
+        alpha = alpha.resize(picture.size)
+    if picture.mode not in ("L", "LA", "RGB", "RGBA"):
+        picture = picture.convert("L" if picture.mode == "1" else "RGB")
+    picture.putalpha(alpha)
+    return picture
 
 
-def image_bytes(image: StreamObject) -> tuple[bytes, str]:
+def image_bytes(image: StreamObject | None) -> tuple[bytes, str]:
     """The image as a file, and its extension. Raises if it cannot be read."""
+    if image is None:
+        raise ValueError("the image object cannot be read")
     try:
         stored = stored_format(image)
         if stored is not None:
@@ -162,9 +307,7 @@ def image_bytes(image: StreamObject) -> tuple[bytes, str]:
             raise ValueError("a soft mask with its own soft mask")
         if pixels_to_decode(image) > IMAGE_MAX_PIXELS:
             raise ValueError("image over the pixel limit")
-        picture = image.decode_as_image()
-        if picture is None:
-            raise ValueError("pypdf could not decode the image")
+        picture = decode_with_transparency(image)
         output = BytesIO()
         if picture.mode == "CMYK":
             picture.save(output, format="TIFF", compression="tiff_adobe_deflate")
@@ -175,22 +318,29 @@ def image_bytes(image: StreamObject) -> tuple[bytes, str]:
         release_decoded(image)
 
 
-def release_decoded(value, depth: int = 0) -> None:
-    """Drop what pypdf decompressed for an image: itself, its soft mask,
-    palette and so on. pypdf keeps it on each object, which with many images
-    would add up to far more than the file."""
-    if isinstance(value, StreamObject) and hasattr(value, "decoded_self"):
-        value.decoded_self = None
-    if depth >= 4:
-        return
-    if isinstance(value, DictionaryObject):
-        children = value.values()
-    elif isinstance(value, ArrayObject):
-        children = value
-    else:
-        return
-    for child in children:
-        release_decoded(child.get_object(), depth + 1)
+def release_decoded(image: StreamObject) -> None:
+    """Drop what pypdf decompressed for an image: itself, its masks, palette
+    and so on. pypdf keeps it on each object, which with many images would add
+    up to far more than the file.
+
+    Only what decoding reads is followed, and each object once: the dictionary
+    is untrusted and may repeat references without end.
+    """
+    pending = [image]
+    seen = set()
+    while pending:
+        value = pending.pop()
+        key = reference_key(value)
+        if key in seen:
+            continue
+        seen.add(key)
+        value = value.get_object()
+        if isinstance(value, StreamObject) and hasattr(value, "decoded_self"):
+            value.decoded_self = None
+        if isinstance(value, DictionaryObject):
+            pending.extend(value.raw_get(name) for name in DECODED_KEYS if name in value)
+        elif isinstance(value, ArrayObject):
+            pending.extend(value[:DECODED_ARRAY_ITEMS])
 
 
 def check_output(total_bytes: int, part_bytes: int) -> None:
@@ -297,7 +447,7 @@ def extract_images(
             # A tiny file can still declare a huge image. A big file already has
             # its reservation, and one job never waits while holding another.
             # Images over the pixel cap are skipped, so they need no memory.
-            sizes = (pixels_to_decode(image) for _, image in images)
+            sizes = (reservation_pixels(image) for _, image in images)
             biggest = max((pixels for pixels in sizes if pixels <= IMAGE_MAX_PIXELS), default=0)
             floor = 0 if estimate else decoded_image_mb(biggest)
             with heavy_jobs.heavy_job(floor, [file]):

@@ -136,11 +136,14 @@ firmar, Extraer texto e imágenes, Flujo de trabajo):
 17. **Extraer imágenes:** saca las fotos y gráficos incrustados en un PDF con
     su resolución original, sin capturar las páginas. Los JPEG y JPEG 2000
     salen tal como están guardados; las demás imágenes se guardan como PNG (TIFF
-    si son CMYK), y la transparencia se conserva en un PNG. Una imagen que se
+    si son CMYK), y la transparencia se conserva en un PNG; la máscara por color
+    solo se aplica a imágenes RGB o en grises de 8 bits, y las demás salen
+    opacas. Una imagen que se
     repite en varias páginas sale una sola vez. Se descargan en un ZIP, o como
     archivo suelto si solo hay una. No se extraen las imágenes escritas dentro
     del propio contenido de la página (imágenes *inline*, normalmente muy
-    pequeñas) ni los dibujos vectoriales.
+    pequeñas), las que solo aparecen en anotaciones (sellos, comentarios) o en
+    patrones de relleno, ni los dibujos vectoriales.
 
     El navegador llama uno tras otro a los mismos endpoints de la API, así que
     cada paso aplica sus propias validaciones y límites; si un paso falla, se

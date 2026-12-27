@@ -8,8 +8,11 @@ from PIL import Image
 from pypdf import PdfWriter
 from pypdf.generic import (
     ArrayObject,
+    BooleanObject,
     DecodedStreamObject,
     DictionaryObject,
+    FloatObject,
+    IndirectObject,
     NameObject,
     NumberObject,
     StreamObject,
@@ -474,3 +477,127 @@ def test_nothing_decompressed_stays_cached_after_an_image(client, monkeypatch):
         if isinstance(obj, StreamObject) and getattr(obj, "decoded_self", None) is not None
     ]
     assert cached == []
+
+
+@pytest.mark.parametrize("key", ["/Junk", "/ColorSpace"])
+def test_releasing_an_image_does_not_multiply_repeated_references(monkeypatch, key):
+    # Arrays repeating one reference N times at each level used to cost N^3.
+    writer = PdfWriter()
+    inner = writer._add_object(ArrayObject([writer._add_object(NumberObject(1))] * 40))
+    middle = writer._add_object(ArrayObject([inner] * 40))
+    image = add_flate(writer).get_object()
+    image[NameObject(key)] = ArrayObject([middle] * 40)
+    calls = []
+    real = IndirectObject.get_object
+
+    def counting(self):
+        calls.append(self)
+        return real(self)
+
+    monkeypatch.setattr(IndirectObject, "get_object", counting)
+
+    images_router.release_decoded(image)
+
+    assert len(calls) < 200
+
+
+def test_a_soft_mask_of_another_size_is_resized_to_the_image(client):
+    writer = PdfWriter()
+    add_page(writer, add_flate(writer, size=(40, 30), smask=add_mask(writer, 128, (10, 6))))
+
+    response = extract(client, pdf_bytes(writer))
+
+    png = Image.open(BytesIO(response.content))
+    assert (png.mode, png.size, png.getpixel((39, 29))) == ("RGBA", (40, 30), (10, 200, 30, 128))
+
+
+def add_stencil(writer, rows: bytes, size, decode=None):
+    """A 1 bit explicit mask: sample 0 paints the image, 1 leaves it out."""
+    mask = add_image(writer, zlib.compress(rows), *size, "/FlateDecode", bits=1)
+    stencil = mask.get_object()
+    del stencil["/ColorSpace"]
+    del stencil["/BitsPerComponent"]
+    stencil[NameObject("/ImageMask")] = BooleanObject(True)
+    if decode is not None:
+        stencil[NameObject("/Decode")] = ArrayObject(NumberObject(value) for value in decode)
+    return mask
+
+
+@pytest.mark.parametrize("base, decode, alphas", [
+    ("flate", None, (255, 0)),
+    ("flate", (1, 0), (0, 255)),
+    ("jpeg", None, (255, 0)),
+])
+def test_a_stencil_mask_becomes_transparency(client, base, decode, alphas):
+    writer = PdfWriter()
+    image = add_flate(writer, size=(8, 2)) if base == "flate" else add_jpeg(writer, jpeg_bytes(size=(8, 2)), 8, 2)
+    # Top row 00000000, bottom row 11111111.
+    image.get_object()[NameObject("/Mask")] = add_stencil(writer, b"\x00\xff", (8, 2), decode)
+    add_page(writer, image)
+
+    response = extract(client, pdf_bytes(writer))
+
+    assert response.headers["x-image-count"] == "1"
+    png = Image.open(BytesIO(response.content))
+    assert png.mode == "RGBA"
+    assert (png.getpixel((0, 0))[3], png.getpixel((0, 1))[3]) == alphas
+
+
+@pytest.mark.parametrize("color_space, raw, key", [
+    ("/DeviceRGB", bytes((10, 200, 30, 10, 200, 99)), (0, 20, 190, 210, 20, 40)),
+    ("/DeviceGray", bytes((5, 200)), (0, 9)),
+])
+def test_a_colour_key_mask_becomes_transparency(client, color_space, raw, key):
+    writer = PdfWriter()
+    image = add_image(writer, zlib.compress(raw), 2, 1, "/FlateDecode", color_space=color_space)
+    image.get_object()[NameObject("/Mask")] = ArrayObject(NumberObject(value) for value in key)
+    add_page(writer, image)
+
+    response = extract(client, pdf_bytes(writer))
+
+    png = Image.open(BytesIO(response.content)).convert("RGBA")
+    assert (png.getpixel((0, 0))[3], png.getpixel((1, 0))[3]) == (0, 255)
+
+
+# A number longer than pypdf reads, so the object cannot even be loaded. pypdf
+# cannot write it: it replaces a name of the same length, so the offsets hold.
+INFINITE = b"1" + b"0" * 399 + b".0"
+
+
+@pytest.mark.parametrize("key, value", [
+    ("/Filter", ArrayObject([ArrayObject([NameObject("/FlateDecode")])])),
+    ("/Width", NameObject("/" + "x" * (len(INFINITE) - 1))),
+], ids=["filter", "unreadable"])
+def test_a_malformed_image_dictionary_only_skips_that_image(client, key, value):
+    writer = PdfWriter()
+    bad = add_flate(writer)
+    bad.get_object()[NameObject(key)] = value
+    add_page(writer, bad, add_jpeg(writer, jpeg_bytes()))
+    content = pdf_bytes(writer).replace(b"/" + b"x" * (len(INFINITE) - 1), INFINITE)
+
+    response = extract(client, content)
+
+    assert response.status_code == 200, response.text
+    assert (response.headers["x-image-count"], response.headers["x-skipped-count"]) == ("1", "1")
+
+
+def test_an_infinite_size_counts_as_no_size():
+    image = DictionaryObject({
+        NameObject("/Width"): FloatObject("1" + "0" * 400),
+        NameObject("/Height"): NumberObject(1),
+    })
+
+    assert images_router.declared_pixels(image) == 0
+
+
+@pytest.mark.parametrize("image_format, filter_name", [("JPEG", "/DCTDecode"), ("JPEG2000", "/JPXDecode")])
+def test_memory_is_reserved_for_the_real_size_of_a_rebuilt_jpeg(client, reservations, image_format, filter_name):
+    output = BytesIO()
+    Image.new("RGB", (4000, 3000), "red").save(output, format=image_format)
+    writer = PdfWriter()
+    mask = add_mask(writer, 128, (10, 10))
+    add_page(writer, add_image(writer, output.getvalue(), 10, 10, filter_name, smask=mask))
+
+    extract(client, pdf_bytes(writer))
+
+    assert reservations == [0, heavy_jobs.decoded_image_mb(12_000_000)]
