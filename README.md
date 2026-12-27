@@ -5,7 +5,7 @@
 Aplicación web para trabajar con documentos PDF desde el navegador: unir,
 dividir, organizar páginas, comprimir, proteger con contraseña, numerar
 páginas, añadir marcas de agua, editar metadatos, hacer buscables los PDF
-escaneados (OCR), extraer texto, firmar, convertir imágenes y documentos de
+escaneados (OCR), extraer texto e imágenes, firmar, convertir imágenes y documentos de
 Word, Excel y PowerPoint a PDF, exportar páginas como imágenes y encadenar
 varias de estas herramientas en un solo paso.
 
@@ -133,6 +133,17 @@ firmar, Extraer texto e imágenes, Flujo de trabajo):
       cambio posterior haría que el archivo dejara de ser PDF/A;
     - «Proteger con contraseña» va siempre al final (un PDF/A no puede llevar
       contraseña).
+17. **Extraer imágenes:** saca las fotos y gráficos incrustados en un PDF con
+    su resolución original, sin capturar las páginas. Los JPEG y JPEG 2000
+    salen tal como están guardados; las demás imágenes se guardan como PNG (TIFF
+    si son CMYK), y la transparencia se conserva en un PNG; la máscara por color
+    solo se aplica a imágenes RGB o en grises de 8 bits, y las demás salen
+    opacas. Una imagen que se
+    repite en varias páginas sale una sola vez. Se descargan en un ZIP, o como
+    archivo suelto si solo hay una. No se extraen las imágenes escritas dentro
+    del propio contenido de la página (imágenes *inline*, normalmente muy
+    pequeñas), las que solo aparecen en anotaciones (sellos, comentarios) o en
+    patrones de relleno, ni los dibujos vectoriales.
 
     El navegador llama uno tras otro a los mismos endpoints de la API, así que
     cada paso aplica sus propias validaciones y límites; si un paso falla, se
@@ -312,6 +323,10 @@ qué variable falla.
 | `PDF_TO_IMAGES_TIMEOUT_SECONDS` | 300 s | 10-86400 | Tiempo base de **PDF a imágenes**. |
 | `PDF_TO_IMAGES_SECONDS_PER_PAGE` | 3 s | 0-600 | Tiempo extra por página convertida (20 páginas: 360 s; 1000 páginas: 3300 s). |
 | `PDF_TO_IMAGES_MAX_TIMEOUT_SECONDS` | 7200 s | 10-604800 | Tope del tiempo de **PDF a imágenes** (nunca menor que el tiempo base). |
+| `EXTRACT_IMAGES_MAX_IMAGES` | 2000 | 1-100000 | Imágenes distintas que puede tener un PDF en **Extraer imágenes**; si tiene más responde `400`. |
+| `EXTRACT_IMAGES_MAX_MB` | 2000 MB | 1-1000000 | Tamaño total de las imágenes extraídas; si se supera responde `400`. |
+| `EXTRACT_IMAGES_MIN_FREE_MB` | 512 MB | 0-1000000 | Espacio que debe quedar libre en el disco temporal al extraer imágenes; si no, responde `507`. |
+| `EXTRACT_IMAGES_TIMEOUT_SECONDS` | 600 s | 10-86400 | Tiempo máximo de **Extraer imágenes**, comprobado entre imagen e imagen (`504`). |
 | `DOCUMENT_TTL_SECONDS` | 1800 s (30 min) | 60-604800 | Tiempo sin uso tras el que se borran los documentos de **Organizar páginas** y **Firmar PDF** y los archivos temporales que hayan quedado. |
 | `DOCUMENT_SWEEP_SECONDS` | 300 s (5 min) | 10-86400 | Frecuencia de esa limpieza. |
 | `SPLIT_ZIP_MAX_MB` | 4000 MB | 1-1000000 | Tamaño total máximo de las partes de **Dividir PDF**; si se supera responde `400`. |
@@ -411,6 +426,16 @@ así que **PDF a imágenes** hace estas comprobaciones antes de empezar:
 El mensaje de error indica las páginas, el tamaño estimado y qué cambiar
 (menos páginas, menor resolución o JPG).
 
+### Extraer imágenes: límites
+
+Un PDF puede declarar imágenes enormes en muy pocos bytes. Antes de
+descomprimir una imagen que hay que reconstruir se mira su tamaño declarado, y
+las de más de 100 millones de píxeles se saltan. pypdf, además, deja de
+descomprimir un flujo a partir de 75 MB. Una imagen dañada, demasiado grande o
+de un formato no admitido no detiene el resto: la página indica cuántas no se
+pudieron extraer (cabecera `X-Skipped-Count`), y si no se salva ninguna se
+responde `400`.
+
 ### Valores fijos
 
 Definidos como constantes en los módulos de `app/` (no se cambian con
@@ -451,7 +476,7 @@ variables de entorno):
 Cada herramienta tiene su propia página: `/` (inicio), `/merge`, `/split`,
 `/images`, `/word`, `/pages`, `/compress`, `/excel`, `/powerpoint`,
 `/pdf-to-images`, `/protect`, `/stamp`, `/metadata`, `/ocr`, `/extract-text`,
-`/sign`, `/pdfa` y `/workflow`. El flujo de trabajo no tiene endpoint propio: encadena
+`/sign`, `/pdfa`, `/extract-images` y `/workflow`. El flujo de trabajo no tiene endpoint propio: encadena
 los de las demás herramientas desde el navegador.
 
 La página de inicio tiene un buscador (la tecla `/` lo enfoca; Intro abre la
@@ -501,6 +526,7 @@ estricta la rompería): la API se describe en esta tabla.
 | `POST` | `/api/pdfa` | Convierte un PDF a PDF/A con Ghostscript; `part` es `1`, `2` (por defecto) o `3`. La cabecera `X-PDFA-Part` indica la versión. Descarga `<nombre>-pdfa.pdf`. `503` si falta Ghostscript o su perfil de color sRGB. |
 | `POST` | `/api/repair` | Vuelve a guardar un PDF dañado con Ghostscript. Descarga `<nombre>-reparado.pdf`; `400` si no se puede salvar ninguna página. |
 | `POST` | `/api/extract-text` | Devuelve el texto como `text/plain; charset=utf-8` (`<nombre>.txt`). `pages` admite rangos (`1-3, 5`; vacío = todas): se extraen en el orden indicado y una página repetida se extrae otra vez (hasta 10 veces las páginas del PDF, mínimo 100, y 1000 caracteres). `page_separator` es `header` (por defecto, línea `--- Página N ---`), `formfeed` o `none`. Las cabeceras `X-Page-Count` y `X-Character-Count` indican páginas y caracteres. `400` si el PDF no contiene texto (escaneado: usar OCR antes). |
+| `POST` | `/api/extract-images` | Extrae las imágenes incrustadas de un PDF (`file`). `base_name` da nombre a los archivos (`<base_name>-page-001-img-1.jpg`, con el número de la primera página que muestra la imagen). Devuelve un ZIP, o la imagen si solo hay una. Las cabeceras `X-Image-Count` y `X-Skipped-Count` indican las extraídas y las que no se pudieron extraer. `400` si no hay imágenes; `400`/`507`/`504` según [los límites](#extraer-imágenes-límites). |
 | `POST` | `/api/documents` | Sube un PDF una sola vez (para **Organizar páginas** y **Firmar PDF**) y devuelve `id` y `pages`. |
 | `GET` | `/api/documents/{id}/pages/{n}` | Devuelve la página `n` como JPEG; `width` controla el ancho (100-2000 px, por defecto 300), con el tope de píxeles de las miniaturas. |
 | `POST` | `/api/documents/{id}/edit` | Genera el PDF editado a partir de `pages` (mismo formato que `/api/edit-pages`) sin volver a subir el archivo; después borra el documento subido. |
@@ -528,15 +554,15 @@ se envía al navegador: queda en el registro (`docker compose logs`).
 
 | Código | Cuándo |
 | --- | --- |
-| `400` | Archivo o parámetros no válidos: extensión, archivo que no es un PDF, rango de páginas, opción desconocida, contraseña incorrecta, lista de páginas demasiado larga, imagen de más de 100 millones de píxeles, PDF sin texto en **Extraer texto**, más de `OCR_MAX_PAGES` páginas en el OCR o demasiados píxeles en **PDF a imágenes**. También un campo que falta o con un tipo erróneo (por ejemplo `dpi=abc`): en lugar del `422` en inglés de FastAPI se responde «Falta el campo «dpi» o su valor no es válido.». Y un PDF protegido con contraseña (hay que desbloquearlo antes; los que solo tienen restricciones de permisos se procesan con normalidad). |
+| `400` | Archivo o parámetros no válidos: extensión, archivo que no es un PDF, rango de páginas, opción desconocida, contraseña incorrecta, lista de páginas demasiado larga, imagen de más de 100 millones de píxeles, PDF sin texto en **Extraer texto**, más de `OCR_MAX_PAGES` páginas en el OCR, demasiados píxeles en **PDF a imágenes**, o un PDF sin imágenes o con demasiadas en **Extraer imágenes**. También un campo que falta o con un tipo erróneo (por ejemplo `dpi=abc`): en lugar del `422` en inglés de FastAPI se responde «Falta el campo «dpi» o su valor no es válido.». Y un PDF protegido con contraseña (hay que desbloquearlo antes; los que solo tienen restricciones de permisos se procesan con normalidad). |
 | `403` | Petición `POST` o `DELETE` a `/api/` enviada desde una página de otro sitio (ver [Seguridad](#seguridad-y-privacidad)). |
 | `404` | Identificador de documento no válido, o página fuera de rango en `/api/documents/{id}/pages/{n}`. |
 | `410` | El documento de **Organizar páginas** o **Firmar PDF** ha caducado (o el servidor se reinició); la página lo vuelve a subir. |
 | `413` | Un archivo supera `MAX_UPLOAD_MB`, el conjunto supera `MAX_TOTAL_UPLOAD_MB`, o la firma supera 10 MB. |
 | `499` | El trabajo se canceló (botón **Cancelar**) antes de terminar. |
 | `503` | Falta LibreOffice, Ghostscript, OCRmyPDF o Tesseract (o un idioma de Tesseract), o el servidor está ocupado con otros trabajos grandes (con `Retry-After`). En `/health`, no se pueden guardar archivos temporales. |
-| `504` | La conversión de Office, la compresión, la conversión a PDF/A, la reparación, el OCR o **PDF a imágenes** tardó más que su tiempo máximo. |
-| `507` | **PDF a imágenes** no cabe en el disco temporal (según la estimación previa, o porque el disco se llenó durante la conversión). |
+| `504` | La conversión de Office, la compresión, la conversión a PDF/A, la reparación, el OCR, **PDF a imágenes** o **Extraer imágenes** tardó más que su tiempo máximo. |
+| `507` | **PDF a imágenes** no cabe en el disco temporal (según la estimación previa, o porque el disco se llenó durante la conversión), o no queda espacio para **Extraer imágenes**. |
 
 ## Seguridad y privacidad
 

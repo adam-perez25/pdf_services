@@ -62,3 +62,9 @@ services:
       PDF_TO_IMAGES_TIMEOUT_SECONDS: "300"
       PDF_TO_IMAGES_SECONDS_PER_PAGE: "3"
       PDF_TO_IMAGES_MAX_TIMEOUT_SECONDS: "7200"
+      # Extract images: images per PDF, their total size, free temp disk
+      # kept, and time limit.
+      EXTRACT_IMAGES_MAX_IMAGES: "2000"
+      EXTRACT_IMAGES_MAX_MB: "2000"
+      EXTRACT_IMAGES_MIN_FREE_MB: "512"
+      EXTRACT_IMAGES_TIMEOUT_SECONDS: "600"

@@ -26,6 +26,7 @@ const TOOLS = [
     { id: "metadata", group: "secure", path: "/metadata", title: "Editar metadatos", summary: "Cambia título y autor, o borra todos los metadatos." },
     { id: "ocr", group: "extract", path: "/ocr", title: "OCR: hacer buscable un escaneo", summary: "Reconoce el texto de los escaneos para poder buscarlo y copiarlo." },
     { id: "extract-text", group: "extract", path: "/extract-text", title: "Extraer texto", summary: "Descarga el texto de un PDF como archivo TXT." },
+    { id: "extract-images", group: "extract", path: "/extract-images", title: "Extraer imágenes", summary: "Descarga las fotos y gráficos que lleva dentro un PDF." },
     { id: "pdf-to-images", group: "extract", path: "/pdf-to-images", title: "PDF a imágenes", summary: "Convierte cada página en una imagen PNG o JPG." },
     { id: "workflow", group: "workflow", path: "/workflow", title: "Flujo de trabajo", summary: "Encadena varias herramientas y descarga solo el resultado." },
 ];

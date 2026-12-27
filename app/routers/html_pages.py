@@ -95,6 +95,11 @@ async def extract_text_page():
     return render_page("extract-text.html")
 
 
+@router.get("/extract-images", response_class=HTMLResponse)
+async def extract_images_page():
+    return render_page("extract-images.html")
+
+
 @router.get("/sign", response_class=HTMLResponse)
 async def sign_page():
     return render_page("sign.html")

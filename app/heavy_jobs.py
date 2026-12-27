@@ -56,6 +56,7 @@ HEAVY_JOB_ESTIMATES = {
     "images-to-pdf": (1.5, 300),  # one decoded image at a time
     "pdf-to-images": (0.5, 400),
     "extract-text": (0.5, 0),  # pdfium, page by page, written to disk
+    "extract-images": (1.5, 300),  # pypdf, one decoded image at a time
     "compress": (0.5, 300),  # Ghostscript
     "pdfa": (0.5, 300),  # Ghostscript, with color conversion
     "repair": (0.5, 300),  # Ghostscript
