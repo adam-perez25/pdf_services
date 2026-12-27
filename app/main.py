@@ -19,6 +19,7 @@ from app.routers import (
     compress,
     extract_images,
     extract_text,
+    fill_forms,
     health,
     html_pages,
     images,
@@ -100,3 +101,4 @@ app.include_router(sign.router)
 app.include_router(ocr.router)
 app.include_router(jobs.router)
 app.include_router(pdfa.router)
+app.include_router(fill_forms.router)

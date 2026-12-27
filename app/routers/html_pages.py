@@ -13,6 +13,11 @@ async def home():
     return render_page("index.html")
 
 
+@router.get("/fill-forms", response_class=HTMLResponse)
+async def fill_forms_page():
+    return render_page("fill-forms.html")
+
+
 @router.get("/merge", response_class=HTMLResponse)
 async def merge_page():
     return render_page("merge.html")

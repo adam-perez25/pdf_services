@@ -55,7 +55,7 @@ Design direction: cool paper background and one deep "stamp blue" accent, a mute
 
 Bigger, later:
 
-- Fill and flatten PDF forms: list the AcroForm fields with their types, fill them, optionally lock them. L.
+- ~~Fill and flatten PDF forms: list the AcroForm fields with their types, fill them, optionally lock them.~~ Done on `feature/fill-forms`: `/fill-forms`, appearances drawn in Helvetica (cp1252 only, other characters are refused), flatten option. L.
 - Redaction: only if it really removes the text underneath (e.g. render the page and re-OCR); a black box over live text is worse than no tool. L.
 - Optional shared access key for the home lab: a single key set by env var, if the network is ever shared with people who should not use it. No accounts, nothing stored. M.
 

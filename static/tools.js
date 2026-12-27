@@ -22,6 +22,7 @@ const TOOLS = [
     { id: "compress", group: "reduce", path: "/compress", title: "Comprimir PDF", summary: "Reduce el tamaño, ideal para documentos escaneados." },
     { id: "pdfa", group: "reduce", path: "/pdfa", title: "PDF/A y reparar", summary: "Convierte a PDF/A para archivo o vuelve a guardar un PDF dañado." },
     { id: "protect", group: "secure", path: "/protect", title: "Proteger PDF", summary: "Añade o quita la contraseña de un PDF (AES-256)." },
+    { id: "fill-forms", group: "secure", path: "/fill-forms", title: "Rellenar formularios", summary: "Completa los campos de un formulario PDF y, si quieres, fíjalos." },
     { id: "sign", group: "secure", path: "/sign", title: "Firmar PDF", summary: "Dibuja o sube tu firma y colócala en las páginas (firma visual)." },
     { id: "metadata", group: "secure", path: "/metadata", title: "Editar metadatos", summary: "Cambia título y autor, o borra todos los metadatos." },
     { id: "ocr", group: "extract", path: "/ocr", title: "OCR: hacer buscable un escaneo", summary: "Reconoce el texto de los escaneos para poder buscarlo y copiarlo." },

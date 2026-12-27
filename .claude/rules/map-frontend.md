@@ -26,6 +26,7 @@ paths:
   | stamp | stamp.js (mode select toggles `#stamp-numbers-options` / `#stamp-watermark-options`) |
   | metadata | metadata.js (reads `/api/metadata/read` on file choice to prefill; truncates prefilled values to `maxLength`) |
   | workflow | workflow.js (see below) |
+  | fill-forms | fill-forms.js (reads `/api/fill-forms/read`, builds the controls with `createElement`, sends only changed values) |
   | extract-text | extract-text.js (downloads the .txt, fills the read-only `#extract-text-preview` textarea via `.value` with the first 2000 chars; counts from `X-Page-Count` / `X-Character-Count`) |
   | sign | sign.js (largest, ~660 lines; document store like pages.js, drawing pad canvas + PNG/JPEG upload, draggable/resizable `.sign-box` overlays, arrow keys nudge) |
   | pdfa | pdfa.js (mode select `#pdfa-mode`: pdfa / repair; `#pdfa-part-field` with the PDF/A version is hidden for repair) |
