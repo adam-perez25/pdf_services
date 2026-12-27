@@ -288,6 +288,16 @@ body.is-reordering, body.is-reordering * { cursor: grabbing !important; }
 .text-preview textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--focus-ring); }
 .check-field { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 16px; font: 600 15px "Manrope", sans-serif; cursor: pointer; }
 .check-field input { width: 20px; height: 20px; accent-color: var(--accent); }
+.fill-fields { display: grid; gap: 4px; margin-top: 8px; }
+.fill-field { min-width: 0; }
+.fill-field textarea { width: 100%; min-height: 96px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 8px; color: var(--ink); background: var(--white); font: 600 15px "Manrope", sans-serif; resize: vertical; }
+.fill-field textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--focus-ring); outline: none; }
+.fill-field select[multiple] { min-height: 120px; }
+.fill-field :disabled { opacity: .55; }
+fieldset.fill-field { margin: 20px 0 0; padding: 0; border: 0; }
+fieldset.fill-field legend { color: var(--ink); font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+fieldset.fill-field .check-field { margin-top: 0; }
+.fill-field span { overflow-wrap: anywhere; }
 .metadata-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
 .metadata-fields:disabled { opacity: .45; }
 .metadata-details { margin: 14px 0 0; color: var(--muted); font-size: 13px; }

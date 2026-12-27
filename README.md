@@ -5,7 +5,7 @@
 Aplicación web para trabajar con documentos PDF desde el navegador: unir,
 dividir, organizar páginas, comprimir, proteger con contraseña, numerar
 páginas, añadir marcas de agua, editar metadatos, hacer buscables los PDF
-escaneados (OCR), extraer texto, firmar, convertir imágenes y documentos de
+escaneados (OCR), extraer texto, rellenar formularios, firmar, convertir imágenes y documentos de
 Word, Excel y PowerPoint a PDF, exportar páginas como imágenes y encadenar
 varias de estas herramientas en un solo paso.
 
@@ -149,6 +149,16 @@ firmar, Extraer texto e imágenes, Flujo de trabajo):
     con un verificador externo (como veraPDF): si un trámite lo exige,
     compruébalo con uno. No acepta PDF con contraseña. Reparar responde `400`
     si del archivo no se puede salvar ninguna página.
+
+18. **Rellenar formularios:** muestra los campos de un formulario PDF (texto,
+    varias líneas, casillas, botones de opción y listas) para completarlos en
+    el navegador y descargar el resultado. Con «Bloquear las respuestas» quedan
+    dibujadas en la página y ya no se pueden editar. Solo se redibujan los
+    campos que cambias. El texto se escribe en Helvetica y admite letras
+    latinas, acentos, ñ y €; con otros alfabetos o emojis, o si no cabe en su
+    casilla, responde con un error que nombra el campo. No se rellenan los
+    campos de firma ni los formularios XFA dinámicos, y las fórmulas del
+    formulario no se recalculan.
 
 La interfaz tiene modo oscuro automático: sigue la preferencia de tema claro
 u oscuro del sistema operativo.
@@ -495,6 +505,8 @@ estricta la rompería): la API se describe en esta tabla.
 | `POST` | `/api/stamp` | Numera las páginas (`mode=numbers`, por defecto) o añade una marca de agua (`mode=watermark`). Números: `position` (`bottom-center` por defecto, `bottom-left`, `bottom-right`, `top-center`, `top-left`, `top-right`), `number_format` (`n` → `1`, `n-of-total` → `1 / N`, `page-n-of-total` → `Página 1 de N`; N es el último número), `start_number` (0-100000, por defecto 1) y `font_size` (6-72, por defecto 12). Marca de agua: `text` (obligatorio, hasta 100 caracteres, sin emojis ni otros alfabetos), `font_size` (8-200, por defecto 60), `opacity` (0.1-1, por defecto 0.3) y `rotation` (`45` por defecto o `0`; también `45.0`). La descarga se llama `<nombre>-numerado.pdf` o `<nombre>-marca-de-agua.pdf`. |
 | `POST` | `/api/metadata/read` | Devuelve en JSON los metadatos de un PDF (`title`, `author`, `subject`, `keywords`, `creator`, `producer`, `creation_date`, `modification_date`; `null` si faltan) y su número de páginas (`pages`). |
 | `POST` | `/api/metadata` | Escribe `title`, `author`, `subject` y `keywords` (máximo 500 caracteres cada uno; un campo vacío o ausente se elimina), sustituye el bloque XMP por uno nuevo con los mismos valores y borra las entradas no estándar (se conservan creador, productor, fechas y `/Trapped`). Con `remove_all=true` elimina todos los metadatos, incluidos el XMP del documento y el de cada página. La descarga se llama `<nombre>-metadatos.pdf`. |
+| `POST` | `/api/fill-forms/read` | Devuelve en JSON las páginas (`pages`) y los campos de un formulario PDF (`fields`: `name`, `label`, `type` entre `text`, `multiline`, `checkbox`, `radio` y `choice`, `page`, `value`, `options`, `read_only`, `max_length`...), además de `xfa` y `signed`. `400` si no tiene campos rellenables, si es un XFA dinámico o si tiene contraseña. |
+| `POST` | `/api/fill-forms` | Rellena el formulario: `values` es un objeto JSON `{nombre: valor}` (`true`/`false` en casillas, texto en el resto, lista en las de selección múltiple) y `flatten=true` dibuja las respuestas en la página y quita el formulario. `400` si un campo no existe, es de solo lectura, el valor no es válido, tiene caracteres que no se pueden escribir o no cabe. Máximo 5000 elementos de formulario. La descarga se llama `<nombre>-rellenado.pdf`. |
 | `POST` | `/api/ocr` | Hace buscable un PDF escaneado; `language` es `spa` (por defecto), `eng` o `spa+eng`. Solo procesa las páginas con imágenes (`--redo-ocr --pages ...`: conserva el texto visible y rehace una capa OCR anterior) y endereza las giradas (`--rotate-pages`); las páginas de texto digital se copian sin cambios. Con formularios rellenables, o si OCRmyPDF rechaza `--redo-ocr`, usa `--skip-text`. Máximo `OCR_MAX_PAGES` páginas. La descarga se llama `<nombre>-ocr.pdf`. |
 | `POST` | `/api/pdfa` | Convierte un PDF a PDF/A con Ghostscript; `part` es `1`, `2` (por defecto) o `3`. La cabecera `X-PDFA-Part` indica la versión. Descarga `<nombre>-pdfa.pdf`. `503` si falta Ghostscript o su perfil de color sRGB. |
 | `POST` | `/api/repair` | Vuelve a guardar un PDF dañado con Ghostscript. Descarga `<nombre>-reparado.pdf`; `400` si no se puede salvar ninguna página. |
@@ -617,6 +629,8 @@ app/
   documents.py        # Documentos subidos por id y limpieza periódica
   pdf_helpers.py      # Abrir PDFs, rangos de páginas, campos JSON
   image_helpers.py    # Formatos y límite de píxeles de las imágenes subidas
+  form_appearance.py  # Dibujo de los campos de formulario y aplanado
+  helvetica.py        # Medidas de la fuente Helvetica
   heavy_jobs.py       # Cola por memoria para los trabajos grandes
   external_tools.py   # LibreOffice, Ghostscript, Tesseract y su ejecución
   errors.py           # Mensajes de error comunes

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Rellenar formularios | PDF Toolkit</title>
+    <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="tool-page">
+    <a class="skip-link" href="#main">Saltar al contenido</a>
+    <div class="app-layout">
+    <nav id="side-nav" class="side-nav" aria-label="Herramientas">
+        <a class="back-button" href="/">&#8592; Menú</a>
+    </nav>
+    <main class="shell service-page" id="main">
+        <section class="intro">
+            <p class="eyebrow">Proteger y firmar</p>
+            <h1>Rellena formularios<br><em>PDF.</em></h1>
+            <p class="lede">Completa los campos de un formulario en el navegador y descarga el PDF, editable o con las respuestas fijadas en la página.</p>
+        </section>
+
+        <section class="workspace" aria-labelledby="fill-title">
+            <div class="view-heading">
+                <h2 id="fill-title">Formulario PDF</h2>
+                <p class="view-lede">Sirve para formularios con campos rellenables. El texto admite letras latinas, acentos, ñ y €. No sirve para formularios XFA dinámicos ni para escaneos.</p>
+            </div>
+
+            <ol class="steps" aria-label="Pasos">
+                <li class="step" aria-current="step"><span class="step-number">1</span>Elige el archivo</li>
+                <li class="step"><span class="step-number">2</span>Rellena</li>
+                <li class="step"><span class="step-number">3</span>Descarga</li>
+            </ol>
+
+            <form class="tool-layout" id="fill-form" autocomplete="off" novalidate>
+                <div class="tool-files">
+                    <label class="dropzone" for="fill-input" id="fill-dropzone">
+                        <span class="drop-icon">+</span>
+                        <span><strong>Seleccionar PDF</strong><small id="fill-file-name">o arrástralo aquí</small></span>
+                        <input id="fill-input" type="file" accept="application/pdf,.pdf">
+                    </label>
+
+                    <p id="fill-details" class="metadata-details" hidden></p>
+                    <div id="fill-fields" class="fill-fields"></div>
+                </div>
+                <div class="tool-options">
+                    <label class="check-field">
+                        <input id="fill-flatten" type="checkbox">
+                        <span>Bloquear las respuestas (aplanar)</span>
+                    </label>
+
+                    <label class="name-field">
+                        <span>Nombre del PDF</span>
+                        <input id="fill-output-name" type="text" value="documento-rellenado.pdf" maxlength="120" autocomplete="off">
+                    </label>
+                    <div class="action-bar">
+                        <button class="primary-button" type="submit">
+                            <span>Rellenar y descargar</span>
+                            <span aria-hidden="true">&#8594;</span>
+                        </button>
+                        <p id="fill-status" class="status" role="status"></p>
+                    </div>
+                </div>
+            </form>
+        </section>
+    </main>
+    </div>
+    <script src="/static/tools.js"></script>
+    <script src="/static/common.js"></script>
+    <script src="/static/fill-forms.js"></script>
+</body>
+</html>

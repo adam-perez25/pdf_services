@@ -53,6 +53,7 @@ HEAVY_JOB_ESTIMATES = {
     "protect": (3.5, 0),
     "unlock": (3.5, 0),
     "sign": (1.5, 100),
+    "fill-forms": (2.0, 0),
     "images-to-pdf": (1.5, 300),  # one decoded image at a time
     "pdf-to-images": (0.5, 400),
     "extract-text": (0.5, 0),  # pdfium, page by page, written to disk

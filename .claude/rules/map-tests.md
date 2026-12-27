@@ -10,6 +10,7 @@ paths:
   - test_pdf_to_images also covers page ranges, the pixel cap, the disk check (monkeypatched `shutil.disk_usage`), the timeout (monkeypatched `pdf_to_images_timeout`) and ENOSPC (fake `ZipFile.writestr`).
   - test_ocr: real OCR runs behind `needs_tesseract`; validation, exit codes, timeout, `--redo-ocr` page selection, the fallback to `--skip-text`, `--rotate-pages`, `page_list` and the sweeper during a long run use monkeypatched `ocr_available` / `run_tool` and always run.
   - test_pdfa_repair: real Ghostscript behind `needs_ghostscript` (output intent and `pdfaid:part` per part, a truncated PDF recovered, garbage refused); a fake `run_tool` checks the sandboxed command, the definition file, the PS prefix, encrypted input, 504, non-leaking failures and the lenient repair.
+  - test_fill_forms: forms built with pypdf; values, flatten, rotated pages (pdfium render), XFA, hostile trees and counts, cancel.
   - test_pdf_tools covers merge, split, pdf-info and edit-pages.
 - Cross-cutting:
   - test_workflow: the `/workflow` page; every `"/api/..."` string in `static/workflow.js` (ignoring `//` lines) must be a registered POST route (`all_routes` looks inside the included routers); step positions (OCR first, metadata late, protect last); the merge -> stamp -> metadata -> protect chain through the TestClient; behind `needs_ghostscript`, a chain with compress before metadata leaving no Producer/XMP after unlock.
