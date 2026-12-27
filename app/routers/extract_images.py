@@ -182,7 +182,18 @@ def last_filter(image: StreamObject) -> str | None:
 
 def real_pixels(image: StreamObject) -> int:
     """The declared pixels, or more if the header of the embedded JPEG or
-    JPEG 2000 says so: that is the size it really decodes to."""
+    JPEG 2000 says so: that is the size it really decodes to.
+
+    Reading that header can mean decompressing the stream, and many images may
+    share one mask, so the answer is kept on the object.
+    """
+    pixels = getattr(image, "_real_pixels", None)
+    if pixels is None:
+        pixels = image._real_pixels = measure_pixels(image)
+    return pixels
+
+
+def measure_pixels(image: StreamObject) -> int:
     pixels = declared_pixels(image)
     if last_filter(image) not in STORED_FORMATS:
         return pixels
@@ -280,10 +291,16 @@ def decode_with_transparency(image: StreamObject):
         alpha = colour_key_alpha(picture, ranges)
     else:
         return picture
-    if alpha.size != picture.size:
-        alpha = alpha.resize(picture.size)
     if picture.mode not in ("L", "LA", "RGB", "RGBA"):
         picture = picture.convert("L" if picture.mode == "1" else "RGB")
+    if alpha.size != picture.size:
+        # A mask larger than the picture holds the detail (scanned pages with a
+        # small colour layer), so the picture grows to it; the mask's pixels are
+        # already within the cap. Otherwise the mask takes the picture's size.
+        if alpha.width >= picture.width and alpha.height >= picture.height:
+            picture = picture.resize(alpha.size)
+        else:
+            alpha = alpha.resize(picture.size)
     picture.putalpha(alpha)
     return picture
 
@@ -358,13 +375,40 @@ def check_output(total_bytes: int, part_bytes: int) -> None:
         raise HTTPException(status_code=507, detail=DISK_FULL_MESSAGE)
 
 
-def write_images(images, base: str, digits: int, zip_path: Path):
+def check_time(deadline: float, done: int, total: int) -> None:
+    """Called before each image: stops a cancelled or too slow extraction."""
+    cancellation.raise_if_cancelled()
+    if time.monotonic() > deadline:
+        raise HTTPException(
+            status_code=504,
+            detail=(
+                f"La extracción tardó demasiado y se ha cancelado tras {done} de "
+                f"{total} imágenes. Divide el PDF y extrae las imágenes por partes."
+            ),
+        )
+
+
+def biggest_decode(images, deadline: float) -> int:
+    """The pixels of the largest image that will be decoded.
+
+    Finding them can decompress streams, so the time limit applies here too.
+    """
+    biggest = 0
+    for _, image in images:
+        check_time(deadline, 0, len(images))
+        pixels = reservation_pixels(image)
+        # Images over the pixel cap are skipped, so they need no memory.
+        if pixels <= IMAGE_MAX_PIXELS:
+            biggest = max(biggest, pixels)
+    return biggest
+
+
+def write_images(images, base: str, digits: int, zip_path: Path, deadline: float):
     """Extract the images into zip_path, or keep the only one in memory.
 
     Returns (count, skipped, single) where single is (name, data, extension)
     when there is exactly one image (and no ZIP).
     """
-    deadline = time.monotonic() + config.EXTRACT_IMAGES_TIMEOUT_SECONDS
     archive = None
     first = None
     per_page: dict[int, int] = {}
@@ -373,15 +417,7 @@ def write_images(images, base: str, digits: int, zip_path: Path):
     skipped = 0
     try:
         for done, (page_number, image) in enumerate(images):
-            cancellation.raise_if_cancelled()
-            if time.monotonic() > deadline:
-                raise HTTPException(
-                    status_code=504,
-                    detail=(
-                        f"La extracción tardó demasiado y se ha cancelado tras {done} de "
-                        f"{len(images)} imágenes. Divide el PDF y extrae las imágenes por partes."
-                    ),
-                )
+            check_time(deadline, done, len(images))
             try:
                 data, extension = image_bytes(image)
             except (HTTPException, MemoryError):
@@ -446,12 +482,14 @@ def extract_images(
                 raise HTTPException(status_code=400, detail=NO_IMAGES_MESSAGE)
             # A tiny file can still declare a huge image. A big file already has
             # its reservation, and one job never waits while holding another.
-            # Images over the pixel cap are skipped, so they need no memory.
-            sizes = (reservation_pixels(image) for _, image in images)
-            biggest = max((pixels for pixels in sizes if pixels <= IMAGE_MAX_PIXELS), default=0)
+            deadline = time.monotonic() + config.EXTRACT_IMAGES_TIMEOUT_SECONDS
+            biggest = biggest_decode(images, deadline)
             floor = 0 if estimate else decoded_image_mb(biggest)
+            queued_at = time.monotonic()
             with heavy_jobs.heavy_job(floor, [file]):
-                count, skipped, single = write_images(images, base, digits, zip_path)
+                # Waiting for memory is not extraction time.
+                deadline += time.monotonic() - queued_at
+                count, skipped, single = write_images(images, base, digits, zip_path, deadline)
             if not count:
                 raise HTTPException(status_code=400, detail=ALL_SKIPPED_MESSAGE)
     except HTTPException:

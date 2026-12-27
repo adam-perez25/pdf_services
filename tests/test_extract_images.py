@@ -601,3 +601,122 @@ def test_memory_is_reserved_for_the_real_size_of_a_rebuilt_jpeg(client, reservat
     extract(client, pdf_bytes(writer))
 
     assert reservations == [0, heavy_jobs.decoded_image_mb(12_000_000)]
+
+
+def test_a_shared_wrapped_jpeg_mask_is_read_once(client, monkeypatch):
+    # The mask is a JPEG inside a Flate stream: reading its real size inflates it.
+    output = BytesIO()
+    Image.new("L", (40, 30), 128).save(output, format="JPEG")
+    writer = PdfWriter()
+    mask = add_image(writer, zlib.compress(output.getvalue()), 40, 30, "/FlateDecode", color_space="/DeviceGray")
+    mask.get_object()[NameObject("/Filter")] = ArrayObject([NameObject("/FlateDecode"), NameObject("/DCTDecode")])
+    add_page(writer, *(add_flate(writer, color=(n, 0, 0), size=(40, 30), smask=mask) for n in range(5)))
+    headers_read = []
+    real = Image.open
+
+    def counting(*args, **kwargs):
+        if kwargs.get("formats") == ("JPEG", "JPEG2000"):
+            headers_read.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(images_router.Image, "open", counting)
+
+    response = extract(client, pdf_bytes(writer))
+
+    assert response.headers["x-image-count"] == "5"
+    assert len(headers_read) == 1
+
+
+class FakeClock:
+    now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+
+def test_the_time_limit_also_covers_the_size_pass(client, documents_dir, monkeypatch):
+    clock = FakeClock()
+    looked_at = []
+
+    def slow(image):
+        looked_at.append(image)
+        clock.now += 10_000
+        return 0
+
+    monkeypatch.setattr(images_router, "time", clock)
+    monkeypatch.setattr(images_router, "reservation_pixels", slow)
+
+    response = extract(client, jpeg_pdf("red", "green", "blue"))
+
+    assert response.status_code == 504
+    assert len(looked_at) == 1
+    assert list(documents_dir.iterdir()) == []
+
+
+def test_the_size_pass_can_be_cancelled(client, documents_dir, monkeypatch):
+    looked_at = []
+
+    def cancel(image):
+        looked_at.append(image)
+        assert cancellation.cancel_job("c" * 32)
+        return 0
+
+    monkeypatch.setattr(images_router, "reservation_pixels", cancel)
+
+    response = extract(client, jpeg_pdf("red", "green", "blue"), headers={cancellation.JOB_ID_HEADER: "c" * 32})
+
+    assert response.status_code == 499
+    assert len(looked_at) == 1
+    assert list(documents_dir.iterdir()) == []
+
+
+def test_waiting_for_memory_does_not_count_towards_the_time_limit(client, monkeypatch):
+    clock = FakeClock()
+
+    @contextmanager
+    def queued(megabytes, uploads=()):
+        clock.now += 10_000
+        yield
+
+    monkeypatch.setattr(images_router, "time", clock)
+    monkeypatch.setattr(heavy_jobs, "heavy_job", queued)
+
+    assert extract(client, jpeg_pdf("red", "green")).status_code == 200
+
+
+def test_a_larger_soft_mask_keeps_its_detail(client):
+    # Scanned pages (MRC): a small colour layer under a detailed mask.
+    alpha = bytes(255 if x % 2 else 0 for x in range(40)) * 30
+    writer = PdfWriter()
+    mask = add_image(writer, zlib.compress(alpha), 40, 30, "/FlateDecode", color_space="/DeviceGray")
+    add_page(writer, add_flate(writer, size=(10, 6), smask=mask))
+
+    response = extract(client, pdf_bytes(writer))
+
+    png = Image.open(BytesIO(response.content))
+    assert (png.mode, png.size) == ("RGBA", (40, 30))
+    assert png.getchannel("A").tobytes() == alpha
+    assert png.getpixel((39, 29)) == (10, 200, 30, 255)
+
+
+def test_a_larger_stencil_mask_keeps_its_detail(client):
+    writer = PdfWriter()
+    image = add_flate(writer, size=(4, 1))
+    image.get_object()[NameObject("/Mask")] = add_stencil(writer, b"\x00\xff", (8, 2))
+    add_page(writer, image)
+
+    response = extract(client, pdf_bytes(writer))
+
+    png = Image.open(BytesIO(response.content))
+    assert png.size == (8, 2)
+    assert (png.getpixel((0, 0))[3], png.getpixel((0, 1))[3]) == (255, 0)
+
+
+def test_a_mask_larger_on_one_side_only_is_resized_to_the_image(client):
+    # Taking the larger of each side could go past the pixel cap.
+    writer = PdfWriter()
+    add_page(writer, add_flate(writer, size=(40, 30), smask=add_mask(writer, 128, (80, 10))))
+
+    response = extract(client, pdf_bytes(writer))
+
+    assert Image.open(BytesIO(response.content)).size == (40, 30)
