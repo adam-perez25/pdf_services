@@ -798,3 +798,51 @@ def test_a_bad_appearance_stream_is_decoded_only_once(client, monkeypatch, broke
         assert response.status_code == 200, response.text
     else:
         assert response.status_code == 400 and response.json()["detail"] == fill_router.TOO_COMPLEX_MESSAGE
+
+
+# (stored /V, the state the box shows, what /read must say)
+SHOWN_BOXES = [
+    (TextStringObject("Yes"), "/Yes", True),
+    (TextStringObject("Yes"), "/Off", False),
+    (name("/Si"), "/Yes", True),
+    (name("/Si"), "/Off", False),
+    (None, "/Yes", True),
+]
+
+
+@pytest.mark.parametrize("value, shown, ticked", SHOWN_BOXES)
+def test_read_reports_a_box_with_an_unusable_value_as_it_is_shown(client, value, shown, ticked):
+    form = FormBuilder()
+    appearance = DictionaryObject({name("/Yes"): form.stream(), name("/Off"): form.stream(b"")})
+    extra = {} if value is None else {"V": value}
+    form.field("a", "/Btn", (20, 300, 40, 320), AS=name(shown), AP=DictionaryObject({name("/N"): appearance}), **extra)
+
+    response = read(client, form.save())
+
+    assert response.status_code == 200, response.text
+    assert response.json()["fields"][0]["value"] is ticked
+
+
+def test_read_reports_the_shown_radio_when_the_value_is_not_a_name(client):
+    form = FormBuilder()
+    form.button_group("r", ["a", "b"], RADIO, 300)
+    group = form.fields[0].get_object()
+    group[name("/V")] = TextStringObject("b")
+    group["/Kids"][1].get_object()[name("/AS")] = name("/b")
+    content = form.save()
+
+    assert read(client, content).json()["fields"][0]["value"] == "b"
+    # It can then be cleared like any other chosen button.
+    cleared = reader_of(fill(client, content, {"r": ""}))
+    assert [widget["/AS"] for widget in widgets(cleared)] == ["/Off", "/Off"]
+
+
+def test_a_box_with_an_unusable_value_can_be_unticked(client):
+    form = FormBuilder()
+    appearance = DictionaryObject({name("/Yes"): form.stream(), name("/Off"): form.stream(b"")})
+    form.field("a", "/Btn", (20, 300, 40, 320), V=TextStringObject("Yes"), AS=name("/Yes"),
+               AP=DictionaryObject({name("/N"): appearance}))
+
+    response = fill(client, form.save(), {"a": False})
+
+    assert widgets(reader_of(response))[0]["/AS"] == "/Off"

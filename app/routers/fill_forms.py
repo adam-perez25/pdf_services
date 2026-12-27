@@ -334,8 +334,24 @@ def _finish_button(field: FormField) -> None:
     # A check box whose widgets have different "on" values picks one of them.
     if field.kind == "checkbox" and len(field.options) > 1:
         field.kind = "radio"
+    if not has_button_value(field):
+        # /V says nothing usable, so what the file shows is the widgets' /AS.
+        field.value = shown_state(field)
     if field.kind == "checkbox":
         field.value = bool(field.value)
+
+
+def shown_state(field: FormField) -> str:
+    """The "on" name the buttons display, or "" for none. Without any
+    appearance to display, the name read from /V is all there is."""
+    drawable = False
+    for widget, _ in field.widgets:
+        states = on_states(widget)
+        drawable = drawable or bool(states)
+        current = get(widget, "/AS")
+        if isinstance(current, NameObject) and current[1:] in states:
+            return current[1:][:MAX_NAME_LENGTH]
+    return "" if drawable else field.value
 
 
 def check_form_upload(file: UploadFile) -> None:
