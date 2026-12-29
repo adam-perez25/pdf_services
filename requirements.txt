@@ -1,6 +1,6 @@
 cryptography==50.0.2
 fastapi==0.165.0
-ocrmypdf==17.14.2
+ocrmypdf==17.16.0
 pypdf==7.4.2
 Pillow==13.0.0
 pypdfium2==5.15.2
