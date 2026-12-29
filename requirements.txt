@@ -1,5 +1,5 @@
 cryptography==50.0.2
-fastapi==0.165.0
+fastapi==0.168.5
 ocrmypdf==17.14.2
 pypdf==7.4.2
 Pillow==13.0.0
